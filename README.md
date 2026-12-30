@@ -1,4 +1,9 @@
-# Menura
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+    <img src="docs/banner-light.svg" alt="Menura" width="100%">
+  </picture>
+</h1>
 
 Hi-fi music player for Linux, written in [Blood](https://github.com/anomalyco/blood). It reads WAV, FLAC and Ogg Vorbis,
 hands the samples to ALSA untouched, and shows what happens to the signal all the way to the card.
