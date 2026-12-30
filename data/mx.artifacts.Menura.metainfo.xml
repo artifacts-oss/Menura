@@ -85,10 +85,44 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="0.1.0" date="2026-12-29">
+    <release version="0.0.1" date="2026-12-30">
       <description>
-        <p>First release.</p>
-        <p xml:lang="es">Primera versión.</p>
+        <p>
+          First release of Menura, a hi-fi music player for Linux that shows what happens to the
+          signal between the file and the sound card.
+        </p>
+        <p xml:lang="es">
+          Primera versión de Menura, un reproductor de música hi-fi para Linux que muestra qué le
+          ocurre a la señal entre el fichero y la tarjeta de sonido.
+        </p>
+        <ul>
+          <li>Plays WAV, FLAC and Ogg Vorbis files</li>
+          <li>Plays through PipeWire or PulseAudio, or directly to the card: exclusively, and at the file’s sample rate if the card supports it</li>
+          <li>Says whether playback is bit-perfect and, if it isn’t, why</li>
+          <li>Shows the frequency spectrum, the driver, the card, the buffer and any dropouts</li>
+          <li>Builds the library from your folders, with tags and covers, and never writes to the music files</li>
+          <li>Searches by title, artist, album, genre, year and file name, ignoring case and accents</li>
+          <li>Shuffle, repeat and keyboard shortcuts</li>
+          <li>Interface in English and Spanish, with a light and a dark style that can follow the desktop’s</li>
+        </ul>
+        <ul xml:lang="es">
+          <li>Reproduce ficheros WAV, FLAC y Ogg Vorbis</li>
+          <li>Suena a través de PipeWire o PulseAudio, o directamente en la tarjeta: en exclusiva y a la frecuencia del fichero si la tarjeta la admite</li>
+          <li>Indica si la reproducción es bit-perfect y, si no lo es, por qué</li>
+          <li>Muestra el espectro de frecuencias, el driver, la tarjeta, el búfer y los cortes</li>
+          <li>Crea la biblioteca a partir de tus carpetas, con etiquetas y carátulas, y nunca escribe en los ficheros de música</li>
+          <li>Busca por título, artista, álbum, género, año y nombre de fichero, sin distinguir mayúsculas ni acentos</li>
+          <li>Reproducción aleatoria, repetición y atajos de teclado</li>
+          <li>Interfaz en español e inglés, con estilo claro y oscuro que puede seguir el del escritorio</li>
+        </ul>
+        <p>
+          It needs an x86-64 processor and a Vulkan driver. Playback isn’t gapless yet: there may be
+          a short pause between songs.
+        </p>
+        <p xml:lang="es">
+          Necesita un procesador x86-64 y un driver de Vulkan. La reproducción todavía no es continua:
+          puede haber una pausa breve entre canciones.
+        </p>
       </description>
     </release>
   </releases>
