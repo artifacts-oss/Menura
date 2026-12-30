@@ -25,6 +25,9 @@ From the source code:
 ./run.sh --build    # rebuilds first
 ```
 
+Building needs Docker and the Blood compiler, which `tools/install-blood.sh` installs in `~/.blood`. It can also be done
+[without Docker](CONTRIBUTING.md#building-and-testing).
+
 The first time, the window invites you to add a folder ("Add Folder…" needs `zenity`). Folders,
 language and style are in the main menu (☰) → Preferences. With the "Automatic" language, the system one
 is used (`LC_ALL`, `LC_MESSAGES` or `LANG`) and, if it isn't available, English. With the "System" style,
@@ -73,100 +76,10 @@ its driver (after updating the NVIDIA one you have to reboot).
 
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. It never writes to the music files.
 
-## Development
+## Contributing
 
-```sh
-tools/blood.sh test     # tests
-tools/blood.sh check    # types
-tools/blood.sh build --dev -o bin/menura
-```
-
-`tools/install-blood.sh` installs the compiler version the project uses in `~/.blood`. `tools/blood.sh` builds
-in a Docker container (Debian 12) with the required headers. To build without Docker, install them on the system
-(Debian 12, Ubuntu 22.04 or newer) with `sudo sh tools/install-deps.sh`.
-
-### Desktop integration
-
-The application ID is `mx.artifacts.Menura`. The icon follows the
-[GNOME app icon guidelines](https://developer.gnome.org/hig/guidelines/app-icons.html): 128 px canvas,
-standard palette and a 16 px symbolic version.
-
-| File | Installed to |
-|---|---|
-| `data/mx.artifacts.Menura.desktop` | `$PREFIX/share/applications/` |
-| `data/mx.artifacts.Menura.metainfo.xml` | `$PREFIX/share/metainfo/` |
-| `data/icons/hicolor/scalable/apps/mx.artifacts.Menura.svg` | `$PREFIX/share/icons/hicolor/scalable/apps/` |
-| `data/icons/hicolor/symbolic/apps/mx.artifacts.Menura-symbolic.svg` | `$PREFIX/share/icons/hicolor/symbolic/apps/` |
-| `bin/menura` | `$PREFIX/bin/` |
-| `libwgpu_native.so` | `$PREFIX/lib/menura/` |
-| `COPYING`, `data/THIRD-PARTY-NOTICES` | `$PREFIX/share/licenses/menura/` |
-
-After building, `tools/install.sh` installs everything (it needs `patchelf`):
-
-```sh
-tools/blood.sh build -o bin/menura
-sudo tools/install.sh                     # in /usr
-sudo PREFIX=/usr/local tools/install.sh   # somewhere else
-```
-
-With `DESTDIR` it installs into a staging tree, which is how the packages are made.
-
-To check the desktop entry and the metainfo: `desktop-file-validate data/mx.artifacts.Menura.desktop` and
-`appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml`.
-
-The window identifies itself as `menura` (on Wayland by its title and on X11 by the executable), and the
-`.desktop` file declares it with `StartupWMClass` so GNOME associates it with its icon. The executable must
-be named `menura`.
-
-### Packages
-
-```sh
-tools/package.sh    # leaves the .deb, the .rpm and the AppImage in dist/
-docker run --rm -v "$PWD:/menura:ro" debian:12 sh /menura/tools/test-packages.sh
-```
-
-`tools/package.sh` always builds in the container, for any x86-64 processor and for glibc 2.35 (Ubuntu 22.04), and fails
-if something needs a newer one. The dependencies of the `.deb` and the `.rpm` are in `nfpm.yaml`: when the program
-links a new library, add it there. The AppImage bundles by itself what isn't in the
-[official excludelist](https://github.com/AppImage/pkg2appimage/blob/master/excludelist).
-
-To publish a version:
-
-1. Set it in `package.blood` and add its `<release>`, with the notes, at the top of `<releases>` in the metainfo.
-   `tools/check-version.sh` checks that they match.
-2. Push the `v` tag, such as `v0.1.0`. GitHub Actions builds and tests the packages, and publishes them in a release
-   with those notes.
-
-### Layout
-
-| Folder | Contents |
-|---|---|
-| `src/audio` | Format readers (`codec`), output (`alsa`, `kernel`, `realtime`), engine (`engine`), spectrum and signal verdict (`chain`) |
-| `src/library` | Songs, tags, covers, scanning and data files |
-| `src/app` | Application state and the messages that change it |
-| `src/view` | Drawing; it changes nothing, it only sends messages |
-| `src/i18n` | Interface texts: one file per language |
-| `data` | Icon, desktop entry and metainfo |
-| `src/queue.blood` | Playback order |
-| `src/jobs.blood` | Background work |
-| `src/desktop.blood` | Desktop appearance (portal) and choosing X11 on GNOME |
-| `src/main.blood` | Startup: threads, channels and window |
-
-### Adding a format
-
-1. Write a reader in `src/audio/` with `open`, `read` and `seek`, like `wav.blood`. It delivers interleaved,
-   left-aligned `i32` samples.
-2. Add it to `Codec` and `Decoder` in `codec.blood`. The compiler points out every missing `match`.
-3. Add tag reading in `src/library/tags.blood`.
-
-### Adding a language
-
-1. Copy `src/i18n/en.blood` to `src/i18n/xx.blood` (with the ISO 639-1 code), rename `en` and `en_locale` and translate.
-2. In `src/i18n/text.blood`, add the language to `Lang` and `LANGS`, and a branch in `Lang.locale` and `Lang.tr`.
-3. `blood check` points out any untranslated text.
-
-New texts are added to `Text` in `text.blood`; the compiler then asks for the translation in every language.
-Views don't write sentences: they ask for `a.t(.SomeText)`.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a problem, propose a change, build and test the program, and
+package it.
 
 ## License
 
