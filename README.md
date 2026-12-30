@@ -66,8 +66,9 @@ tools/blood.sh check    # types
 tools/blood.sh build --dev -o bin/menura
 ```
 
-`tools/blood.sh` builds in a Docker container with the required headers. To build without Docker,
-install them on the system (Ubuntu 24.04 or derivatives) with `sudo sh tools/install-deps.sh`.
+`tools/install-blood.sh` installs the compiler version the project uses in `~/.blood`. `tools/blood.sh` builds
+in a Docker container (Debian 12) with the required headers. To build without Docker, install them on the system
+(Debian 12, Ubuntu 22.04 or newer) with `sudo sh tools/install-deps.sh`.
 
 ### Desktop integration
 
