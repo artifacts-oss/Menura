@@ -1,0 +1,103 @@
+# Builds and tests the packages. Only a v* tag publishes them, in a GitHub release; a pull request
+# that touches the packaging, or a manual run, leaves them as artifacts of the run.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - data/**
+      - nfpm.yaml
+      - package.blood
+      - package.lock
+      - tools/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          # The scripts already support it; add it to `test` too.
+          # - arch: aarch64
+          #   runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version matches the tag
+        if: github.ref_type == 'tag'
+        run: tools/check-version.sh "$GITHUB_REF_NAME"
+      - name: Install Blood
+        run: tools/install-blood.sh
+      - name: Build the packages
+        run: tools/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64]
+        image: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "fedora:41"]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+      - name: Install and start them in ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          # Artifacts don't keep the permissions.
+          chmod +x dist/*.AppImage
+          docker run --rm -v "$PWD:/menura:ro" "$IMAGE" sh /menura/tools/test-packages.sh
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * | tee ../SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/release-notes.py > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Menura ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md dist/* SHA256SUMS
