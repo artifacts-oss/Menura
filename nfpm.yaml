@@ -1,0 +1,84 @@
+# .deb and .rpm packages, from the tree that tools/install.sh leaves in .build/stage.
+# tools/package.sh sets the variables and runs nFPM: https://nfpm.goreleaser.com/configuration/
+name: menura
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: sound
+priority: optional
+maintainer: David Rdz-Reveles <davidrodr95@gmail.com>
+homepage: https://menura.artifacts.mx
+license: GPL-3.0-or-later
+description: |
+  Hi-fi music player
+  Menura plays your local library of WAV, FLAC and Ogg Vorbis files and shows, at every moment,
+  whether the samples reach the sound card unchanged.
+
+# Listed one by one because the folders outside lib/menura belong to other packages.
+contents:
+  - src: .build/stage/usr/bin/menura
+    dst: /usr/bin/menura
+  - src: .build/stage/usr/lib/menura
+    dst: /usr/lib/menura
+    type: tree
+  - src: .build/stage/usr/share/applications/mx.artifacts.Menura.desktop
+    dst: /usr/share/applications/mx.artifacts.Menura.desktop
+  - src: .build/stage/usr/share/metainfo/mx.artifacts.Menura.metainfo.xml
+    dst: /usr/share/metainfo/mx.artifacts.Menura.metainfo.xml
+  - src: .build/stage/usr/share/icons/hicolor/scalable/apps/mx.artifacts.Menura.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/mx.artifacts.Menura.svg
+  - src: .build/stage/usr/share/icons/hicolor/symbolic/apps/mx.artifacts.Menura-symbolic.svg
+    dst: /usr/share/icons/hicolor/symbolic/apps/mx.artifacts.Menura-symbolic.svg
+  - src: .build/stage/usr/share/licenses/menura
+    dst: /usr/share/licenses/menura
+    type: tree
+  - src: data/copyright
+    dst: /usr/share/doc/menura/copyright
+    packager: deb
+
+# libgcc_s is for wgpu-native, which also opens libvulkan at run time: without it there is no window.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgcc-s1
+      # Renamed in Debian 13 and Ubuntu 24.04 by the 64-bit time_t transition.
+      - libasound2t64 | libasound2
+      - libvorbisfile3
+      - libwayland-client0
+      - libxkbcommon0
+      - libxcb1
+      - libxcb-randr0
+      - libharfbuzz0b
+      - libfontconfig1
+      - libfreetype6
+      - libvulkan1
+      - hicolor-icon-theme
+    recommends:
+      - zenity
+      - xdg-utils
+      - mesa-vulkan-drivers | vulkan-icd
+      - libglib2.0-bin
+      - rtkit
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_${GLIBC})(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libasound.so.2()(64bit)
+      - libvorbisfile.so.3()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxcb-randr.so.0()(64bit)
+      - libharfbuzz.so.0()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libvulkan.so.1()(64bit)
+      - hicolor-icon-theme
+    recommends:
+      - zenity
+      - xdg-utils
+      - mesa-vulkan-drivers
+      - /usr/bin/gdbus
+      - rtkit

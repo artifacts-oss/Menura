@@ -1,0 +1,15 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Menura
+Source: https://github.com/artifacts-oss/Menura
+
+Files: *
+Copyright: 2026 David Rdz-Reveles
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify it under the terms of the
+ GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version.
+ .
+ On Debian systems, the full text is in /usr/share/common-licenses/GPL-3.
+Comment:
+ The third-party works in the package, such as /usr/lib/menura/libwgpu_native.so, and their
+ licenses are in /usr/share/licenses/menura/THIRD-PARTY-NOTICES.
