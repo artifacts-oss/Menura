@@ -83,15 +83,18 @@ standard palette and a 16 px symbolic version.
 | `data/icons/hicolor/scalable/apps/mx.artifacts.Menura.svg` | `$PREFIX/share/icons/hicolor/scalable/apps/` |
 | `data/icons/hicolor/symbolic/apps/mx.artifacts.Menura-symbolic.svg` | `$PREFIX/share/icons/hicolor/symbolic/apps/` |
 | `bin/menura` | `$PREFIX/bin/` |
+| `libwgpu_native.so` | `$PREFIX/lib/menura/` |
+| `COPYING`, `data/THIRD-PARTY-NOTICES` | `$PREFIX/share/licenses/menura/` |
+
+After building, `tools/install.sh` installs everything (it needs `patchelf`):
 
 ```sh
-PREFIX=/usr
-install -Dm755 bin/menura "$PREFIX/bin/menura"
-install -Dm644 -t "$PREFIX/share/applications" data/mx.artifacts.Menura.desktop
-install -Dm644 -t "$PREFIX/share/metainfo" data/mx.artifacts.Menura.metainfo.xml
-cp -r data/icons "$PREFIX/share/"
-gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor"
+tools/blood.sh build -o bin/menura
+sudo tools/install.sh                     # in /usr
+sudo PREFIX=/usr/local tools/install.sh   # somewhere else
 ```
+
+With `DESTDIR` it installs into a staging tree, which is how the packages are made.
 
 To check them: `desktop-file-validate data/mx.artifacts.Menura.desktop` and
 `appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml`. Each new version is added

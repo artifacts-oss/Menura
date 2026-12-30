@@ -38,7 +38,7 @@ if ! apt-cache show "clang-$LLVM_VERSION" >/dev/null 2>&1; then
 fi
 
 apt-get install -y --no-install-recommends \
-    unzip git "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" libc6-dev \
+    unzip git binutils patchelf "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" libc6-dev \
     libasound2-dev libvorbis-dev \
     libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
     libharfbuzz-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
