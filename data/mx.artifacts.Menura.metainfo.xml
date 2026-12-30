@@ -85,7 +85,7 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="0.0.1" date="2026-12-30">
+    <release version="0.1.0" date="2026-12-30">
       <description>
         <p>
           First release of Menura, a hi-fi music player for Linux that shows what happens to the

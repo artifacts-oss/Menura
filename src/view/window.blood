@@ -297,7 +297,7 @@ fn about(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
     }
 }
 
-const VERSION: str = "0.0.1"
+const VERSION: str = "0.1.0"
 
 // ── Toast ────────────────────────────────────────────────────────────────────
 
