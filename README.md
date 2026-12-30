@@ -13,7 +13,8 @@ The [releases](https://github.com/artifacts-oss/Menura/releases) have packages f
 | `.rpm` | Fedora 40 and newer | `sudo dnf install ./menura-*.x86_64.rpm` |
 | `.AppImage` | Other distributions with glibc 2.35 or newer | `chmod +x Menura-*.AppImage && ./Menura-*.AppImage` |
 
-A graphics card with a Vulkan driver is needed; without one, Mesa's software driver is used. `SHA256SUMS` has the checksums.
+Drawing the window needs a Vulkan driver: the graphics card's or, more slowly, Mesa's software one. `SHA256SUMS` has the
+checksums of the packages.
 
 ## Usage
 
@@ -110,7 +111,7 @@ sudo PREFIX=/usr/local tools/install.sh   # somewhere else
 
 With `DESTDIR` it installs into a staging tree, which is how the packages are made.
 
-To check them: `desktop-file-validate data/mx.artifacts.Menura.desktop` and
+To check the desktop entry and the metainfo: `desktop-file-validate data/mx.artifacts.Menura.desktop` and
 `appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml`.
 
 The window identifies itself as `menura` (on Wayland by its title and on X11 by the executable), and the
