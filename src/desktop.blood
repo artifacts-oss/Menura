@@ -16,7 +16,7 @@ pub fn appearance() -> Appearance needs { std.sys.Process } {
 }
 
 /// Reads a key of `org.freedesktop.appearance` with `gdbus`, which is available on any desktop
-/// with GLib and in GNOME's Flatpak runtimes.
+/// with GLib.
 priv fn portal(key: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("gdbus")
     for a in [

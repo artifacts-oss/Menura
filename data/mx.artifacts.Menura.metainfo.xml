@@ -60,7 +60,7 @@
     <keyword xml:lang="es">reproductor</keyword>
   </keywords>
 
-  <!-- Listing colors in GNOME Software and Flathub, taken from the icon. -->
+  <!-- Listing colors in GNOME Software, taken from the icon. -->
   <branding>
     <color type="primary" scheme_preference="light">#deddda</color>
     <color type="primary" scheme_preference="dark">#63452c</color>
