@@ -101,7 +101,7 @@
           <li>Says whether playback is bit-perfect and, if it isn’t, why</li>
           <li>Shows the frequency spectrum, the driver, the card, the buffer and any dropouts</li>
           <li>Builds the library from your folders, with tags and covers, and never writes to the music files</li>
-          <li>Searches by title, artist, album, genre, year and file name, ignoring case and accents</li>
+          <li>Searches by title, artist, album, genre, year and file name, ignoring case and the accents of Western European languages</li>
           <li>Shuffle, repeat and keyboard shortcuts</li>
           <li>Interface in English and Spanish, with a light and a dark style that can follow the desktop’s</li>
         </ul>
@@ -111,7 +111,7 @@
           <li>Indica si la reproducción es bit-perfect y, si no lo es, por qué</li>
           <li>Muestra el espectro de frecuencias, el driver, la tarjeta, el búfer y los cortes</li>
           <li>Crea la biblioteca a partir de tus carpetas, con etiquetas y carátulas, y nunca escribe en los ficheros de música</li>
-          <li>Busca por título, artista, álbum, género, año y nombre de fichero, sin distinguir mayúsculas ni acentos</li>
+          <li>Busca por título, artista, álbum, género, año y nombre de fichero, sin distinguir mayúsculas ni los acentos de las lenguas de Europa occidental</li>
           <li>Reproducción aleatoria, repetición y atajos de teclado</li>
           <li>Interfaz en español e inglés, con estilo claro y oscuro que puede seguir el del escritorio</li>
         </ul>
