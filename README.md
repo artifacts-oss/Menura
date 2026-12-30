@@ -3,7 +3,21 @@
 Hi-fi music player for Linux, written in [Blood](https://github.com/anomalyco/blood). It reads WAV, FLAC and Ogg Vorbis,
 hands the samples to ALSA untouched, and shows what happens to the signal all the way to the card.
 
+## Installation
+
+The [releases](https://github.com/artifacts-oss/Menura/releases) have packages for x86-64:
+
+| Package | For | Install or run |
+|---|---|---|
+| `.deb` | Debian 12, Ubuntu 22.04 and newer | `sudo apt install ./menura_*_amd64.deb` |
+| `.rpm` | Fedora 40 and newer | `sudo dnf install ./menura-*.x86_64.rpm` |
+| `.AppImage` | Other distributions with glibc 2.35 or newer | `chmod +x Menura-*.AppImage && ./Menura-*.AppImage` |
+
+A graphics card with a Vulkan driver is needed; without one, Mesa's software driver is used. `SHA256SUMS` has the checksums.
+
 ## Usage
+
+From the source code:
 
 ```sh
 ./run.sh            # builds if needed and opens the player
@@ -97,12 +111,30 @@ sudo PREFIX=/usr/local tools/install.sh   # somewhere else
 With `DESTDIR` it installs into a staging tree, which is how the packages are made.
 
 To check them: `desktop-file-validate data/mx.artifacts.Menura.desktop` and
-`appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml`. Each new version is added
-to `<releases>` in the metainfo.
+`appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml`.
 
 The window identifies itself as `menura` (on Wayland by its title and on X11 by the executable), and the
 `.desktop` file declares it with `StartupWMClass` so GNOME associates it with its icon. The executable must
 be named `menura`.
+
+### Packages
+
+```sh
+tools/package.sh    # leaves the .deb, the .rpm and the AppImage in dist/
+docker run --rm -v "$PWD:/menura:ro" debian:12 sh /menura/tools/test-packages.sh
+```
+
+`tools/package.sh` always builds in the container, for any x86-64 processor and for glibc 2.35 (Ubuntu 22.04), and fails
+if something needs a newer one. The dependencies of the `.deb` and the `.rpm` are in `nfpm.yaml`: when the program
+links a new library, add it there. The AppImage bundles by itself what isn't in the
+[official excludelist](https://github.com/AppImage/pkg2appimage/blob/master/excludelist).
+
+To publish a version:
+
+1. Set it in `package.blood` and add its `<release>`, with the notes, at the top of `<releases>` in the metainfo.
+   `tools/check-version.sh` checks that they match.
+2. Push the `v` tag, such as `v0.1.0`. GitHub Actions builds and tests the packages, and publishes them in a release
+   with those notes.
 
 ### Layout
 
