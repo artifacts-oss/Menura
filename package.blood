@@ -1,7 +1,7 @@
 /// Menura: hi-fi music player for Linux.
 Package {
     name: "menura"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "menura.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },

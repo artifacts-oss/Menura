@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.1" date="2026-12-30">
+      <description>
+        <p>Fixes the app icon, which didn’t appear in the system menu.</p>
+        <p xml:lang="es">Corrige el icono de la aplicación, que no aparecía en el menú del sistema.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-30">
       <description>
         <p>
