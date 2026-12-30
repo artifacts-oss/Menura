@@ -37,8 +37,14 @@ jobs:
       - name: Install the validators
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream \
+            libgdk-pixbuf2.0-bin librsvg2-common
       - name: Desktop entry
         run: desktop-file-validate data/mx.artifacts.Menura.desktop
       - name: Metainfo
         run: appstreamcli validate --no-net data/mx.artifacts.Menura.metainfo.xml
+      # The type is guessed from the first 256 bytes: with `<svg` further on, desktops don't draw the icon.
+      - name: Icons
+        run: |
+          find data/icons -name '*.svg' -print0 |
+            xargs -0 -I{} gdk-pixbuf-thumbnailer -s 128 {} "$RUNNER_TEMP/icon.png"

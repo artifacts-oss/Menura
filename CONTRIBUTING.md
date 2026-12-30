@@ -80,7 +80,8 @@ Views don't write sentences: they ask for `a.t(.SomeText)`.
 
 The application ID is `mx.artifacts.Menura`. The icon follows the
 [GNOME app icon guidelines](https://developer.gnome.org/hig/guidelines/app-icons.html): 128 px canvas,
-standard palette and a 16 px symbolic version.
+standard palette and a 16 px symbolic version. In the SVG files, comments go inside `<svg>`: that tag has to start
+within the first 256 bytes or GTK and GNOME don't recognize the image.
 
 | File | Installed to |
 |---|---|

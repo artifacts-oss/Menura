@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Menura: a lyre, like the tail of the lyrebird (Menura), with a spectrum instead of strings.
-  128 px canvas from the GNOME icon template, vertical shape (x 20-108, y 8-116),
-  resting on the baseline (y 116), 2 px grid and standard GNOME palette.
--->
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!--
+    Menura: a lyre, like the tail of the lyrebird (Menura), with a spectrum instead of strings.
+    128 px canvas from the GNOME icon template, vertical shape (x 20-108, y 8-116),
+    resting on the baseline (y 116), 2 px grid and standard GNOME palette.
+  -->
   <defs>
     <!-- The arms are curved: gradient from light (inside) to dark (outside). -->
     <linearGradient id="arm-left" x1="16" y1="0" x2="40" y2="0" gradientUnits="userSpaceOnUse">
