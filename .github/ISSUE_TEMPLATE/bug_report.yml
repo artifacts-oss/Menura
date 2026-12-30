@@ -1,0 +1,61 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens
+      description: Include the error message, if any. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Select the direct output of the card
+        2. Play a 96 kHz FLAC file
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Menura version
+      description: In the main menu → About Menura. If you built it yourself, add the commit.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Installed from
+      options:
+        - .deb
+        - .rpm
+        - AppImage
+        - Source code
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution and desktop, with their versions.
+      placeholder: Fedora 41, GNOME 47 on Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: audio
+    attributes:
+      label: Audio details
+      description: >-
+        Only for sound problems: selected output (System or Direct), signal status, format and sample rate of the
+        file, and what the panel says about the card, the audio thread and the dropouts.
