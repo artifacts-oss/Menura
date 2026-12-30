@@ -6,6 +6,14 @@
 # Always in the build container, even if this system can build: its glibc would become the minimum.
 set -eu
 cd "$(dirname "$0")/.."
+
+# Outside the container, which doesn't see the repository of a git worktree. Without git, as in the
+# source code of a release, it is the date of the newest <release> of the metainfo.
+release_date() {
+    date -u +%s -d "$(sed -n 's/.*<release [^>]*date="\([^"]*\)".*/\1/p' data/mx.artifacts.Menura.metainfo.xml | head -n 1)"
+}
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || release_date)}
+export SOURCE_DATE_EPOCH
 [ "${MENURA_BUILD_CONTAINER:-}" = 1 ] || exec tools/container.sh tools/package.sh
 
 # The oldest glibc among the supported distributions: Ubuntu 22.04's.
@@ -17,7 +25,6 @@ case "$(uname -m)" in
     aarch64) NFPM_ARCH=arm64 ;;
     *) echo "package: x86_64 or aarch64 only" >&2; exit 1 ;;
 esac
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 
 # Prints the glibc version that a tree of files needs, and fails if it is too new.
 glibc() {
@@ -43,7 +50,7 @@ cp /usr/local/lib/libwgpu_native.so bin/
 
 DESTDIR=.build/stage PREFIX=/usr tools/install.sh
 GLIBC=$(glibc .build/stage)
-export VERSION NFPM_ARCH GLIBC SOURCE_DATE_EPOCH
+export VERSION NFPM_ARCH GLIBC
 for packager in deb rpm; do
     /opt/packaging/nfpm package --packager "$packager" --target dist/
 done

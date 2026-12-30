@@ -123,7 +123,7 @@ links a new library, add it there. The AppImage bundles by itself what isn't in 
 
 To publish a version:
 
-1. Set it in `package.blood` and add its `<release>`, with the notes, at the top of `<releases>` in the metainfo.
-   `tools/check-version.sh` checks that they match.
+1. Set it in `package.blood` and in `VERSION` in `src/view/window.blood`, and add its `<release>`, with the notes, at the
+   top of `<releases>` in the metainfo. `tools/check-version.sh` checks that they match.
 2. Push the `v` tag, such as `v0.1.0`. GitHub Actions builds and tests the packages, and publishes them in a release
    with those notes.

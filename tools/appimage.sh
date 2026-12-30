@@ -15,7 +15,11 @@ rm -rf "$appdir"
 DESTDIR=$appdir PREFIX=/usr tools/install.sh
 
 needed() { readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
-excluded() { grep -q "^$1\( \|$\)" "$tools/excludelist"; }
+# The excludelist only has the x86 names of the dynamic loader.
+excluded() {
+    case "$1" in ld-linux*) return 0 ;; esac
+    grep -q "^$1\( \|$\)" "$tools/excludelist"
+}
 
 # Bundles what isn't in the official excludelist, which are the libraries every desktop has and
 # that must be the system's own. What those need in turn comes from the system as well.

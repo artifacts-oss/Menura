@@ -30,11 +30,15 @@ apt-get install -y --no-install-recommends ca-certificates curl
 # Debian 12 and Ubuntu 22.04 don't package this LLVM version: take it from apt.llvm.org.
 if ! apt-cache show "clang-$LLVM_VERSION" >/dev/null 2>&1; then
     codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+    curl -fsSL -o /dev/null "https://apt.llvm.org/$codename/dists/llvm-toolchain-$codename-$LLVM_VERSION/Release" || {
+        echo "install-deps: neither this system nor apt.llvm.org has clang-$LLVM_VERSION for '$codename'" >&2; exit 1
+    }
     mkdir -p /etc/apt/keyrings
     curl -fsSL -o /etc/apt/keyrings/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
     echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$LLVM_VERSION main" \
         > /etc/apt/sources.list.d/llvm.list
-    apt-get update
+    # A source that fails would break every later apt-get update.
+    apt-get update || { rm -f /etc/apt/sources.list.d/llvm.list; exit 1; }
 fi
 
 apt-get install -y --no-install-recommends \
