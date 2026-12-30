@@ -8,6 +8,11 @@
 Hi-fi music player for Linux, written in [Blood](https://github.com/anomalyco/blood). It reads WAV, FLAC and Ogg Vorbis,
 hands the samples to ALSA untouched, and shows what happens to the signal all the way to the card.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot-light.png" alt="Menura playing a 24-bit, 96 kHz FLAC file: song list, cover and signal details, spectrum and playback controls" width="100%">
+</picture>
+
 ## Installation
 
 The [releases](https://github.com/artifacts-oss/Menura/releases) have packages for x86-64:
