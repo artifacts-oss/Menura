@@ -84,7 +84,11 @@ priv fn window(
             mut app,
             { a, mut sh =>
                 let theme: ui.tokens.Theme = if a.dark() { .Dark } else { .Light }
-                sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec { capacity: 1024, theme, ..ui.app.WindowSpec.standard(1240.0, 820.0) })
+                let kind: ui.app.WindowKind = .Standard {
+                    initial_size: ui.Size { w: 1240.0, h: 820.0 }
+                    min: .Some(ui.Size { w: menura.view.MIN_W, h: menura.view.MIN_H })
+                }
+                sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec { kind, capacity: 1024, theme })
                 sh.on_change { info => .Resized { h: info.h } }
                 // While playing, 30 frames per second; otherwise, just enough to notice changes.
                 if a.phase is .Playing { sh.every("fast", std.time.millis(33), .Tick) }
