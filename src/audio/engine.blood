@@ -26,6 +26,9 @@ pub struct Status {
     pub path: str = ""
     pub source: Option<menura.codec.Info> = .None
     pub device: menura.alsa.DeviceInfo = menura.alsa.DeviceInfo {}
+    /// Whether the engine has the output open. On a direct output, no other program can use
+    /// the card meanwhile: it is released after a moment stopped or paused.
+    pub open: bool = false
     pub gain: f32 = 1.0
     /// Sample that was playing at instant `stamp_ns`, and last sample handed to the driver.
     pub heard: u64 = 0
@@ -84,7 +87,7 @@ priv struct Rig {
     out: Option<menura.alsa.Output> = .None
 }
 
-/// How long the card is kept open between songs before releasing it.
+/// How long the card is kept open between songs, or paused, before releasing it.
 priv const RELEASE_AFTER_NS: u64 = 1_000_000_000
 
 /// Handles commands until `Quit` or until the channel is closed.
@@ -107,12 +110,12 @@ pub fn run(commands: std.sync.Channel<Command>, status: std.sync.Mutex<Status>, 
                 let got = commands.recv_timeout(RELEASE_AFTER_NS)
                 if got is .Err(.Closed) { break }
                 let cmd = got.ok()
-                if move cmd is .Some(c) { next = idle_command(mut rig, move c, status) } else { release(mut rig) }
+                if move cmd is .Some(c) { next = idle_command(mut rig, move c, status) } else { release(mut rig, status) }
             }
         }
         continue
     }
-    release(mut rig)
+    release(mut rig, status)
 }
 
 /// A command with no song open.
@@ -122,7 +125,7 @@ priv fn idle_command(mut rig: Rig, move cmd: Command, status: std.sync.Mutex<Sta
         .Quit => return .Quit
         .Gain(g) => set_gain(mut rig, g, status)
         .Device(name) => {
-            release(mut rig)
+            release(mut rig, status)
             rig.device = name
         }
         .Play | .Pause | .Stop | .Seek(_) => {}
@@ -135,8 +138,11 @@ priv fn set_gain(mut rig: Rig, gain: f32, status: std.sync.Mutex<Status>) {
     status.with { mut s => s.gain = rig.gain }
 }
 
-priv fn release(mut rig: Rig) needs { menura.alsa.Alsa } {
-    if std.mem.take(mut rig.out) is .Some(out) { out.close() }
+priv fn release(mut rig: Rig, status: std.sync.Mutex<Status>) needs { menura.alsa.Alsa } {
+    if std.mem.take(mut rig.out) is .Some(out) {
+        out.close()
+        status.with { mut s => s.open = false }
+    }
 }
 
 priv fn report(status: std.sync.Mutex<Status>, detail: str) {
@@ -157,13 +163,16 @@ priv fn ensure_output(mut rig: Rig, info: menura.codec.Info, status: std.sync.Mu
         .None => false
     }
     if !reuse {
-        release(mut rig)
+        release(mut rig, status)
         let out = menura.alsa.Output.open(rig.device, info.sample_rate, info.channels, info.bits) catch {
             e => fail menura.codec.Error { detail: e.detail }
         }
         // Only the sound server uses a thread of its own; when direct, the deadlines aren't as tight.
         if out.info.kind == "IOPLUG" { out.info.realtime = menura.realtime.ensure() }
-        status.with { mut s => s.device = out.info.clone() }
+        status.with { mut s =>
+            s.device = out.info.clone()
+            s.open = true
+        }
         rig.out = .Some(move out)
     }
 }
@@ -208,9 +217,18 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
     let at: u64 = 0
     let playing = true
     loop {
-        // When paused it waits for the next command; when playing, it only checks whether there is one.
-        let got: Option<Command> = if playing { commands.try_recv().ok() } else { (try commands.recv()).ok() }
-        if !playing && got is .None { return .Quit }
+        // When playing, it only checks whether there is a command. When paused it waits for one, and
+        // after a moment without any it releases the card, so other programs can use it; `Play` reopens it.
+        let got: Option<Command> = .None
+        if playing { got = commands.try_recv().ok() } else {
+            let waited = commands.recv_timeout(RELEASE_AFTER_NS)
+            if waited is .Err(.Closed) { return .Quit }
+            got = waited.ok()
+            if got is .None {
+                release(mut rig, status)
+                continue
+            }
+        }
         if move got is .Some(cmd) {
             let target: Option<u64> = .None
             match move cmd {
@@ -221,7 +239,7 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
                 .Quit => return .Quit
                 .Stop => {
                     silence(mut rig)
-                    release(mut rig)
+                    release(mut rig, status)
                     status.with { mut s =>
                         s.phase = .Stopped
                         s.heard = 0
@@ -233,13 +251,13 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
                     playing = false
                     target = .Some(heard(rig, at))
                 }
-                .Play => playing = true
+                .Play => if !playing { playing = reopen(mut rig, info, status) }
                 .Seek(ms) => target = .Some(std.num.min(ms * info.sample_rate.to_u64() / 1000, info.frames))
                 .Gain(g) => set_gain(mut rig, g, status)
                 .Device(name) => {
                     target = .Some(heard(rig, at))
                     silence(mut rig)
-                    release(mut rig)
+                    release(mut rig, status)
                     rig.device = name
                     ensure_output(mut rig, info, status)?
                 }
@@ -275,7 +293,7 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
             let g = rig.gain.to_f64()
             for x in mut block { x = std.f64.round(x.to_f64() * g).to_i32_sat() }
         }
-        let missed = write(mut rig, block)?
+        let missed = write(mut rig, block, status)?
         at += n
         let now_heard = heard(rig, at)
         status.with { mut s =>
@@ -288,6 +306,21 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
     }
 }
 
+/// Opens the output again when resuming, if the pause released it. If another program has taken
+/// the card meanwhile, it reports it and stays paused at the same point, so `Play` can try again.
+priv fn reopen(mut rig: Rig, info: menura.codec.Info, status: std.sync.Mutex<Status>) -> bool
+    needs { menura.alsa.Alsa, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    let opened = try ensure_output(mut rig, info, status)
+    if opened is .Err(e) {
+        status.with { mut s =>
+            s.errors += 1
+            s.error = e.detail.clone()
+        }
+        return false
+    }
+    true
+}
 
 /// Sample playing if `written` have been handed over.
 priv fn heard(rig: Rig, written: u64) -> u64 needs { menura.alsa.Alsa } {
@@ -311,11 +344,12 @@ priv fn finish(mut rig: Rig) needs { menura.alsa.Alsa } {
     }
 }
 
-priv fn write(mut rig: Rig, block: [i32]) -> u64 needs { menura.alsa.Alsa } fails { menura.codec.Error } {
+priv fn write(mut rig: Rig, block: [i32], status: std.sync.Mutex<Status>) -> u64 needs { menura.alsa.Alsa } fails { menura.codec.Error } {
     let out = std.mem.take(mut rig.out)
     let .Some(o) = move out else { return 0 }
     let missed = o.write(block) catch { e => {
         o.close()
+        status.with { mut s => s.open = false }
         fail menura.codec.Error { detail: e.detail }
     } }
     rig.out = .Some(move o)

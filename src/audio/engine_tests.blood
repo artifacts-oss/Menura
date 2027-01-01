@@ -46,6 +46,38 @@ test "the engine plays, pauses, seeks, changes volume, finishes and reports erro
     }
 }
 
+test "a pause releases the card after a moment and playing again reopens it at the same point" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } {
+        provide { menura.alsa.Alsa, menura.codec.VorbisFile } {
+            let commands = std.sync.Channel.new<Command>(16)
+            defer std.sync.Channel.release(move commands)
+            let status = std.sync.Mutex.new(Status.new())
+            defer { let _ = std.sync.Mutex.into_inner(move status) }
+            scope {
+                let task = fork { run(commands, status, "null") }
+
+                // Both commands are queued before the first block: it pauses at the start.
+                let _ = commands.send(.Load { path: "testdata/sine.ogg" })
+                let _ = commands.send(.Pause)
+                assert wait_for(status) { s => s.phase is .Paused && s.open }
+                assert wait_for(status) { s => !s.open }
+                assert status.with { mut s => s.phase is .Paused && s.errors == 0 }
+
+                // It can still seek while the card is released; playing reopens it from there.
+                let _ = commands.send(.Seek(500))
+                assert wait_for(status) { s => s.written == 24000 }
+                assert status.with { mut s => !s.open }
+                let _ = commands.send(.Play)
+                assert wait_for(status) { s => s.finished == 1 }
+                assert status.with { mut s => s.written == 48000 && s.errors == 0 }
+
+                let _ = commands.send(.Quit)
+                std.tasks.Task.join_ok(move task)
+            }
+        }
+    }
+}
+
 test "the position is extrapolated without going past what was handed over" {
     let s = Status.new()
     s.source = .Some(menura.codec.Info { codec: .Flac, sample_rate: 48000, channels: 2, bits: 24, frames: 96000 })
