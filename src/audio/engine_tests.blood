@@ -53,14 +53,24 @@ test "a pause releases the card after a moment and playing again reopens it at t
             defer std.sync.Channel.release(move commands)
             let status = std.sync.Mutex.new(Status.new())
             defer { let _ = std.sync.Mutex.into_inner(move status) }
+            // Both commands are queued before the engine starts: it pauses before the first block.
+            let _ = commands.send(.Load { path: "testdata/sine.ogg" })
+            let _ = commands.send(.Pause)
             scope {
                 let task = fork { run(commands, status, "null") }
 
-                // Both commands are queued before the first block: it pauses at the start.
-                let _ = commands.send(.Load { path: "testdata/sine.ogg" })
-                let _ = commands.send(.Pause)
                 assert wait_for(status) { s => s.phase is .Paused && s.open }
-                assert wait_for(status) { s => !s.open }
+                // Commands that leave it paused don't put off releasing the card.
+                let released = false
+                for _ in 0..30u64 {
+                    let _ = commands.send(.Gain(1.0))
+                    std.sys.Clock.sleep(std.time.millis(100))
+                    if status.with({ mut s => !s.open }) {
+                        released = true
+                        break
+                    }
+                }
+                assert released
                 assert status.with { mut s => s.phase is .Paused && s.errors == 0 }
 
                 // It can still seek while the card is released; playing reopens it from there.
@@ -69,7 +79,8 @@ test "a pause releases the card after a moment and playing again reopens it at t
                 assert status.with { mut s => !s.open }
                 let _ = commands.send(.Play)
                 assert wait_for(status) { s => s.finished == 1 }
-                assert status.with { mut s => s.written == 48000 && s.errors == 0 }
+                // The output was reopened: the song wasn't played into nothing. It stays open for a moment after the end.
+                assert status.with { mut s => s.written == 48000 && s.errors == 0 && s.open }
 
                 let _ = commands.send(.Quit)
                 std.tasks.Task.join_ok(move task)

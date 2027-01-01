@@ -216,18 +216,23 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
     let block: Vec<i32> = []
     let at: u64 = 0
     let playing = true
+    // When a pause releases the card. Commands that leave it paused don't put this off.
+    let release_at: u64 = 0
     loop {
         // When playing, it only checks whether there is a command. When paused it waits for one, and
-        // after a moment without any it releases the card, so other programs can use it; `Play` reopens it.
+        // a moment after the pause it releases the card, so other programs can use it; `Play` reopens it.
         let got: Option<Command> = .None
         if playing { got = commands.try_recv().ok() } else {
-            let waited = commands.recv_timeout(RELEASE_AFTER_NS)
-            if waited is .Err(.Closed) { return .Quit }
-            got = waited.ok()
-            if got is .None {
+            let now = std.sys.Clock.now()
+            let holding = rig.out is .Some(_)
+            if holding && now >= release_at {
                 release(mut rig, status)
                 continue
             }
+            let waited = commands.recv_timeout(if holding { release_at - now } else { RELEASE_AFTER_NS })
+            if waited is .Err(.Closed) { return .Quit }
+            got = waited.ok()
+            if got is .None { continue }
         }
         if move got is .Some(cmd) {
             let target: Option<u64> = .None
@@ -250,6 +255,7 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
                 .Pause => if playing {
                     playing = false
                     target = .Some(heard(rig, at))
+                    release_at = std.sys.Clock.now() + RELEASE_AFTER_NS
                 }
                 .Play => if !playing { playing = reopen(mut rig, info, status) }
                 .Seek(ms) => target = .Some(std.num.min(ms * info.sample_rate.to_u64() / 1000, info.frames))
