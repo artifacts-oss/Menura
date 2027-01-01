@@ -68,22 +68,25 @@ fn header_bar(a: menura.app.App, p: Palette, w: f32, mut v: ui.View<menura.app.M
     let title = heading(mut v, p)
     let sub = caption(mut v, p)
     let st = v.style(ui.Style { bg: .Some(p.header), pad: ui.Insets.xy(6.0, 0.0) })
-    // Both sides are the same width so the title stays centered in the window.
+    // Both sides are the same width so the title stays centered in the window. Like in GTK,
+    // if the end needs more room, it takes it from the start and the title moves aside.
     let side = std.num.clamp((w - 220.0) / 2.0, 120.0, 440.0)
+    // Badge, info button and menu button, each with its gap: the selector gets the rest.
+    let others = badge_width(a, mut v) + (if a.direct() { 40.0 } else { 0.0 }) + 40.0
+    let end = std.num.max(side, others + SELECT_MIN)
+    let start = std.num.min(side, std.num.max(w - 12.0 - end - TITLE_MIN, 40.0))
     v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, style: st }) { mut v =>
         v.row("bar", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.row("start", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center }) { mut v =>
+            v.row("start", ui.Box { w: .Fixed { pt: start }, gap: 6.0, align: .Center }) { mut v =>
                 icon_button(mut v, p, "search", a.t(.Search), .Search, 34.0, .Flat, a.search_visible(), .ToggleSearch)
             }
             v.col("title", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 1.0 }) { mut v =>
                 v.text("name", "Menura", title)
                 v.text("summary", summary(a), sub)
             }
-            v.row("end", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+            v.row("end", ui.Box { w: .Fixed { pt: end }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
                 signal_badge(a, p, mut v)
-                // The info button takes its room from the selector, so the header doesn't grow.
-                let info = if a.direct() { 40.0 } else { 0.0 }
-                devices(a, p, std.num.min(side - 100.0, 240.0) - info, mut v)
+                devices(a, p, std.num.min(end - others, SELECT_MAX), mut v)
                 if a.direct() { icon_button(mut v, p, "direct", a.t(.DirectInfo), .Info, 34.0, .Flat, a.dialog == .Direct, .Open(.Direct)) }
                 icon_button(mut v, p, "menu", a.t(.MainMenu), .Menu, 34.0, .Flat, a.menu_open, .Menu)
             }
@@ -99,11 +102,16 @@ fn summary(a: menura.app.App) -> str {
     a.t(.Songs { n })
 }
 
+/// Narrowest and widest the output selector gets, and the room the title needs.
+const SELECT_MIN: f32 = 120.0
+const SELECT_MAX: f32 = 240.0
+const TITLE_MIN: f32 = 160.0
+
 fn devices(a: menura.app.App, p: Palette, w: f32, mut v: ui.View<menura.app.Msg>) {
     let labels: Vec<str> = [device_label(a, d) for d in a.devices]
     let chosen: Option<u64> = .None
     for i in 0..a.devices.len() { if a.devices[i].name == a.settings.device { chosen = .Some(i) } }
-    v.row("device", ui.Box { w: .Fixed { pt: std.num.max(w, 120.0) }, h: .Fixed { pt: 34.0 } }) { mut v =>
+    v.row("device", ui.Box { w: .Fixed { pt: std.num.max(w, SELECT_MIN) }, h: .Fixed { pt: 34.0 } }) { mut v =>
         ui.kit.select(mut v, "pick", a.t(.Output), labels, chosen, a.device_menu, p.theme, .DeviceMenu) { i => .PickDevice(i) }
     }
 }
@@ -122,16 +130,27 @@ fn signal_badge(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
         hover_bg: .Some(color.with_alpha(0.24))
         pressed_bg: .Some(color.with_alpha(0.34))
         radius: 17.0
-        pad: ui.Insets.xy(12.0, 0.0)
+        pad: ui.Insets.xy(BADGE_PAD, 0.0)
     })
-    let strong = type(mut v, 12.0, color, ui.FACE_BOLD)
-    v.row("signal", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 6.0, align: .Center, style: pill }) { mut v =>
+    let strong = type(mut v, BADGE_FONT, color, ui.FACE_BOLD)
+    v.row("signal", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: BADGE_GAP, align: .Center, style: pill }) { mut v =>
         v.on_click(.Open(.Signal))
         let label = verdict_label(a, j)
         v.describe_label(a.t(.SignalBadge { label: label.clone() }))
         v.text("mark", mark(j.quality), strong)
         v.text("label", label, strong)
     }
+}
+
+const BADGE_PAD: f32 = 12.0
+const BADGE_GAP: f32 = 6.0
+const BADGE_FONT: f32 = 12.0
+
+/// Width of the signal badge plus its gap in the header, or 0 if it isn't shown.
+fn badge_width(a: menura.app.App, mut v: ui.View<menura.app.Msg>) -> f32 {
+    let .Some(j) = a.verdict() else { return 0.0 }
+    let font = ui.Font { size_pt: BADGE_FONT, face: ui.FACE_BOLD, explicit_face: true, tabular_digits: true }
+    BADGE_PAD * 2.0 + v.measure_text(mark(j.quality), font) + BADGE_GAP + v.measure_text(verdict_label(a, j), font) + 6.0
 }
 
 // ── Main menu ────────────────────────────────────────────────────────────────
