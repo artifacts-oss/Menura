@@ -124,6 +124,34 @@ test "the signal explanation only opens while playing and closes when playback s
     }
 }
 
+test "the direct output explanation only opens for a direct output and can switch to the system one" {
+    provide { std.sys.Host } {
+        let engine = std.sync.Channel.new<menura.engine.Command>(16)
+        defer std.sync.Channel.release(move engine)
+        let library = std.sync.Channel.new<menura.jobs.LibraryJob>(16)
+        defer std.sync.Channel.release(move library)
+        let a = sample(2)
+        a.devices = [
+            menura.kernel.Device { name: menura.alsa.SYSTEM.clone(), label: "" },
+            menura.kernel.Device { name: "hw:CARD=PCH,DEV=0", label: "HDA Intel PCH" },
+        ]
+        a.update(.Open(.Direct), engine, library)
+        assert a.dialog == .None
+        a.update(.PickDevice(1), engine, library)
+        assert a.direct() && sent(engine) == "device:hw:CARD=PCH,DEV=0 "
+        a.update(.Open(.Direct), engine, library)
+        assert a.dialog == .Direct
+        a.update(.UseSystemOutput, engine, library)
+        assert !a.direct() && a.dialog == .None && sent(engine) == "device:default "
+        // Picking the system output from the selector also closes it.
+        a.update(.PickDevice(1), engine, library)
+        a.update(.Open(.Direct), engine, library)
+        a.update(.PickDevice(0), engine, library)
+        a.update(.Tick, engine, library)
+        assert a.dialog == .None
+    }
+}
+
 test "the main menu closes on any other action and opens the dialogs" {
     provide { std.sys.Host } {
         let engine = std.sync.Channel.new<menura.engine.Command>(16)

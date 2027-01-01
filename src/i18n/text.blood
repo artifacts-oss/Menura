@@ -91,6 +91,12 @@ pub enum Text {
     Rescan
     SystemOutput
     DirectOutput { name: str }
+    DirectInfo
+    DirectTitle
+    DirectExclusive
+    DirectExclusiveWhy
+    DirectAlongside
+    UseSystemOutput
 
     // Toasts
     CantPlay { detail: str }

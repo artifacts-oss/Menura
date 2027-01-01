@@ -159,7 +159,7 @@ fn pill<M>(mut v: ui.View<M>, p: Palette, key: str, label: str, move msg: M, kin
 }
 
 @derive(Copy, Eq)
-enum Icon { Previous, Play, Pause, Next, Stop, Search, Menu, Close, Shuffle, Repeat, RepeatOne, Speaker, Lyre }
+enum Icon { Previous, Play, Pause, Next, Stop, Search, Menu, Close, Info, Shuffle, Repeat, RepeatOne, Speaker, Lyre }
 
 /// Button with a drawn symbolic icon: the system font doesn't always have these symbols.
 /// `on` leaves it checked, like a toggle button; `overlay`, for those inside a dialog.
@@ -218,6 +218,12 @@ fn glyph(mut c: ui.canvas.Ctx, icon: Icon, box: f32, px: f32, ink: ui.Color) {
         .Close => {
             c.line(g.at(4.0, 4.0), g.at(12.0, 12.0), pen)
             c.line(g.at(12.0, 4.0), g.at(4.0, 12.0), pen)
+        }
+        // An "i" in a circle, like `help-about-symbolic`.
+        .Info => {
+            c.arc(g.at(8.0, 8.0), 6.75 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.5 * k, ink })
+            c.line(g.at(8.0, 4.75), g.at(8.0, 4.8), pen)
+            c.line(g.at(8.0, 7.5), g.at(8.0, 11.25), pen)
         }
         .Shuffle => {
             c.cubic_bezier(g.at(1.5, 4.5), g.at(7.0, 4.5), g.at(7.0, 11.5), g.at(12.5, 11.5), pen)

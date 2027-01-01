@@ -69,6 +69,12 @@ Wayland.
 - **System**: goes through PipeWire or PulseAudio. It plays alongside other programs, but may resample.
 - **Direct**: opens the card exclusively at the file's sample rate. If another program is using it, you are told.
 
+With a direct output, Menura has the card to itself: while it plays, other programs that use the same card, such as
+the browser, get no sound, and videos may stay stuck loading. Menura releases the card a second after you pause or
+stop, and takes it back when you play again; if another program has taken it meanwhile, Menura stays paused and tells
+you. The ⓘ button next to the output selector explains this and switches to
+the System output. Pick the System output to hear Menura and other programs at the same time.
+
 The badge next to the output selector says whether playback is *bit-perfect*; clicking it explains why. The volume is
 digital: only at 100 % are the samples left intact.
 

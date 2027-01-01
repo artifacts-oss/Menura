@@ -14,6 +14,12 @@ pub fn en(t: Text) -> str {
         .Rescan => "Rescan"
         .SystemOutput => "System (PipeWire / PulseAudio)"
         .DirectOutput { name } => "$name, direct"
+        .DirectInfo => "About the direct output"
+        .DirectTitle => "Direct Output"
+        .DirectExclusive => "Other programs are silent on this card"
+        .DirectExclusiveWhy => "While Menura uses the card, it has it to itself: browsers, calls and notifications that play through the same card get no sound, and videos may stay stuck loading. Menura releases the card a moment after you pause or stop."
+        .DirectAlongside => "To hear other programs at the same time, use the System output. It may resample the sound, and the signal badge tells you when it does."
+        .UseSystemOutput => "Use System Output"
 
         .CantPlay { detail } => "Can't play: $detail"
         .FullPath => "Type the full path of the folder, starting with /"

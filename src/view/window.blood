@@ -81,7 +81,10 @@ fn header_bar(a: menura.app.App, p: Palette, w: f32, mut v: ui.View<menura.app.M
             }
             v.row("end", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
                 signal_badge(a, p, mut v)
-                devices(a, p, std.num.min(side - 100.0, 240.0), mut v)
+                // The info button takes its room from the selector, so the header doesn't grow.
+                let info = if a.direct() { 40.0 } else { 0.0 }
+                devices(a, p, std.num.min(side - 100.0, 240.0) - info, mut v)
+                if a.direct() { icon_button(mut v, p, "direct", a.t(.DirectInfo), .Info, 34.0, .Flat, a.dialog == .Direct, .Open(.Direct)) }
                 icon_button(mut v, p, "menu", a.t(.MainMenu), .Menu, 34.0, .Flat, a.menu_open, .Menu)
             }
         }
@@ -186,6 +189,7 @@ fn dialog(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
         .Signal => if a.verdict() is .Some(j) {
             dialog_frame(a, p, "signal", a.t(.SignalTitle), DIALOG_W, mut v) { mut v => signal_body(a, p, j, mut v) }
         }
+        .Direct => dialog_frame(a, p, "direct", a.t(.DirectTitle), DIALOG_W, mut v) { mut v => direct_body(a, p, mut v) }
         .Preferences => dialog_frame(a, p, "preferences", a.t(.Preferences), 640.0, mut v) { mut v => preferences(a, p, mut v) }
         .Shortcuts => dialog_frame(a, p, "shortcuts", a.t(.Shortcuts), 520.0, mut v) { mut v => shortcuts(a, p, mut v) }
         .About => dialog_frame(a, p, "about", a.t(.About), 380.0, mut v) { mut v => about(a, p, mut v) }
@@ -232,6 +236,24 @@ fn signal_body(a: menura.app.App, p: Palette, j: menura.chain.Verdict, mut v: ui
             v.text("label", verdict_label(a, j), sign)
         }
         v.text_box("reason", verdict_reason(a, j.reason), .Fill, .Hug, why)
+    }
+}
+
+/// Why the other programs go silent while a direct output has the card, and the way out.
+fn direct_body(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
+    let sign = type(mut v, 15.0, p.warning, ui.FACE_BOLD)
+    let why = body(mut v, p)
+    let card = v.style(ui.Style { bg: .Some(p.warning.with_alpha(0.12)), radius: 12.0, pad: ui.Insets.xy(14.0, 12.0), overlay: true })
+    v.col("warning", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("mark", mark(.Altered), sign)
+            v.text_box("label", a.t(.DirectExclusive), .Fill, .Hug, sign)
+        }
+        v.text_box("reason", a.t(.DirectExclusiveWhy), .Fill, .Hug, why)
+    }
+    v.text_box("alongside", a.t(.DirectAlongside), .Fill, .Hug, why)
+    v.row("actions", ui.Box { justify: .Center }) { mut v =>
+        button(mut v, p, "system", a.t(.UseSystemOutput), .UseSystemOutput, .Suggested)
     }
 }
 

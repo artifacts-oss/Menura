@@ -14,6 +14,12 @@ pub fn es(t: Text) -> str {
         .Rescan => "Reescanear"
         .SystemOutput => "Sistema (PipeWire / PulseAudio)"
         .DirectOutput { name } => "$name, directo"
+        .DirectInfo => "Acerca de la salida directa"
+        .DirectTitle => "Salida directa"
+        .DirectExclusive => "Los demás programas no suenan en esta tarjeta"
+        .DirectExclusiveWhy => "Mientras Menura usa la tarjeta, la tiene en exclusiva: los navegadores, las llamadas y los avisos que suenan por la misma tarjeta se quedan sin sonido, y los vídeos pueden quedarse cargando. Menura suelta la tarjeta un momento después de pausar o detener."
+        .DirectAlongside => "Para oír otros programas a la vez, usa la salida Sistema. Puede remuestrear el sonido, y el indicador de la señal te avisa cuando lo hace."
+        .UseSystemOutput => "Usar la salida Sistema"
 
         .CantPlay { detail } => "No se puede reproducir: $detail"
         .FullPath => "Escribe la ruta completa de la carpeta, empezando por /"

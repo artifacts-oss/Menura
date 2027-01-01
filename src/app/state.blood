@@ -51,6 +51,8 @@ pub enum Msg {
     Rescan
     DeviceMenu
     PickDevice(u64)
+    /// Switches to the sound server's output, which plays alongside other programs.
+    UseSystemOutput
     /// Code of the chosen language; empty to use the system one.
     PickLanguage(str)
     /// Chosen style: `light`, `dark` or empty to follow the system.
@@ -63,7 +65,7 @@ pub enum Msg {
 
 /// The dialog windows; only one can be open at a time.
 @derive(Copy, Eq, Show)
-pub enum Dialog { None, Signal, Preferences, Shortcuts, About }
+pub enum Dialog { None, Signal, Direct, Preferences, Shortcuts, About }
 
 /// How long a toast stays on screen.
 pub const TOAST_NS: u64 = 5_000_000_000
@@ -201,6 +203,9 @@ pub fn App.dark(a: App) -> bool {
 pub fn App.search_visible(a: App) -> bool { a.search_open || !a.query.is_empty() }
 
 /// What happens to the signal on its way to the card. Only known while something is playing.
+/// Whether the chosen output opens the card directly, without the sound server.
+pub fn App.direct(a: App) -> bool { a.settings.device != menura.alsa.SYSTEM }
+
 pub fn App.verdict(a: App) -> Option<menura.chain.Verdict> {
     if a.phase is .Stopped { return .None }
     let .Some(src) = a.source else { return .None }
@@ -238,6 +243,7 @@ pub fn App.update(
         .Tick => {
             // Nothing playing means no signal to explain.
             if a.dialog == .Signal && a.verdict().is_none() { a.dialog = .None }
+            if a.dialog == .Direct && !a.direct() { a.dialog = .None }
             a.age_message(std.sys.Clock.now())
         }
         .Resized { h } => {
@@ -322,7 +328,8 @@ pub fn App.update(
         }
 
         .Open(d) => {
-            a.dialog = if d == .Signal && a.verdict().is_none() { .None } else { d }
+            let pointless = (d == .Signal && a.verdict().is_none()) || (d == .Direct && !a.direct())
+            a.dialog = if pointless { .None } else { d }
             a.device_menu = false
         }
         .CloseDialog => a.dialog = .None
@@ -345,14 +352,11 @@ pub fn App.update(
         .DeviceMenu => a.device_menu = !a.device_menu
         .PickDevice(i) => {
             a.device_menu = false
-            if i < a.devices.len() {
-                let name = a.devices[i].name.clone()
-                if name != a.settings.device {
-                    a.settings.device = name.clone()
-                    send(engine, .Device(name))
-                    a.touch()
-                }
-            }
+            if i < a.devices.len() { a.use_device(a.devices[i].name.clone(), engine) }
+        }
+        .UseSystemOutput => {
+            a.use_device(menura.alsa.SYSTEM.clone(), engine)
+            if a.dialog == .Direct { a.dialog = .None }
         }
         .Probe(x) => a.probe = x
         .PickLanguage(code) => if code != a.settings.language {
@@ -407,6 +411,13 @@ priv fn App.load(mut a: App, i: u64, engine: std.sync.Channel<menura.engine.Comm
 
 pub fn App.rescan(mut a: App, library: std.sync.Channel<menura.jobs.LibraryJob>) {
     let _ = library.send(.Scan { folders: a.settings.folders.clone(), known: a.tracks.clone() })
+}
+
+priv fn App.use_device(mut a: App, name: str, engine: std.sync.Channel<menura.engine.Command>) needs { std.sys.Clock } {
+    if name == a.settings.device { return }
+    a.settings.device = name.clone()
+    send(engine, .Device(name.clone()))
+    a.touch()
 }
 
 priv fn App.add_folder(mut a: App, folder: str, library: std.sync.Channel<menura.jobs.LibraryJob>) needs { std.sys.Clock } {
