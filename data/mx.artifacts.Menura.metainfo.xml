@@ -87,6 +87,30 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.2.0" date="2027-01-01">
+      <description>
+        <p>Plays the music on a Navidrome server, or another one compatible with Subsonic.</p>
+        <p xml:lang="es">Reproduce la música de un servidor Navidrome u otro compatible con Subsonic.</p>
+        <ul>
+          <li>Connect to a server in Preferences: its songs join the library and are downloaded whole before playing, with the next one prepared in advance</li>
+          <li>Formats that Menura can’t read are requested as FLAC, and the signal verdict says so</li>
+          <li>With a direct output, the card is released a second after pausing, so other programs can use it, and taken back on Play</li>
+          <li>A button next to the output selector explains that a direct output takes the card over</li>
+          <li>The header controls fit in narrow windows, and the window has a minimum size</li>
+          <li>FLAC files with a wrong or missing length play to the end and can be sought</li>
+          <li>Quitting during playback no longer leaves the process alive until the end of the song</li>
+        </ul>
+        <ul xml:lang="es">
+          <li>Conéctate a un servidor en Preferencias: sus canciones se suman a la biblioteca y se descargan enteras antes de sonar, con la siguiente preparada de antemano</li>
+          <li>Los formatos que Menura no sabe leer se piden en FLAC, y el veredicto de la señal lo indica</li>
+          <li>Con una salida directa, la tarjeta se libera un segundo después de pausar, para que otros programas puedan usarla, y se recupera al reproducir</li>
+          <li>Un botón junto al selector de salida explica que una salida directa ocupa la tarjeta</li>
+          <li>Los controles de la barra de título caben en ventanas estrechas, y la ventana tiene un tamaño mínimo</li>
+          <li>Los ficheros FLAC con una duración errónea o sin ella suenan hasta el final y permiten buscar</li>
+          <li>Salir durante la reproducción ya no deja el proceso vivo hasta el final de la canción</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-30">
       <description>
         <p>Fixes the app icon, which didn’t appear in the system menu.</p>
