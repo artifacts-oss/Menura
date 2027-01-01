@@ -1,7 +1,6 @@
 /// Application state and everything that can change it. It doesn't draw: `menura.view` does that.
 namespace menura.app
 
-@derive(Eq)
 pub enum Msg {
     /// Clock: collects what the other threads have done.
     Tick
@@ -49,6 +48,11 @@ pub enum Msg {
     Browse
     RemoveFolder(u64)
     Rescan
+    ServerAddress(str)
+    ServerUser(str)
+    ServerPassword(ui.FieldChange)
+    Connect
+    Disconnect
     DeviceMenu
     PickDevice(u64)
     /// Switches to the sound server's output, which plays alongside other programs.
@@ -80,6 +84,8 @@ pub struct Art { pub id: ui.ImageId, pub w: f32, pub h: f32 }
 pub struct App {
     pub settings: menura.store.Settings
     pub paths: menura.store.Paths
+    /// The music server, if there is one.
+    pub server: Option<menura.subsonic.Server> = .None
     pub tracks: Vec<menura.library.Track>
     pub queue: menura.queue.Queue
 
@@ -108,6 +114,20 @@ pub struct App {
     pub search_open: bool = false
     pub dialog: Dialog = .None
     pub draft: str = ""
+    /// The form to connect to a server.
+    pub server_address: str = ""
+    pub server_user: str = ""
+    pub server_password: ui.TextField = ui.TextField {}
+    pub connecting: bool = false
+    /// Song of the server that will play as soon as it's downloaded.
+    pub waiting: Option<str> = .None
+    /// Bytes received of it.
+    pub received: u64 = 0
+    /// The last downloaded song.
+    priv ready: Option<menura.jobs.Ready> = .None
+    /// What was last asked of the network: the song to play and the next one.
+    priv asked_play: Option<menura.subsonic.Fetch> = .None
+    priv asked_next: Option<menura.subsonic.Fetch> = .None
     pub scanning: bool = false
     pub done: u64 = 0
     pub total: u64 = 0
@@ -170,7 +190,33 @@ pub fn App.shown(a: App) -> Option<u64> { if a.queue.current() is .Some(i) { .So
 
 pub fn App.duration_ms(a: App) -> u64 {
     if a.phase is .Stopped { return 0 }
-    if a.source is .Some(s) { s.duration_ms() } else { 0 }
+    let .Some(s) = a.source else { return 0 }
+    // A file converted on the fly may not say how long it is, but the library knows.
+    if s.frames == 0 && a.queue.current() is .Some(i) { return a.tracks[i].duration_ms }
+    s.duration_ms()
+}
+
+/// Whether there is anywhere to get music from.
+pub fn App.has_sources(a: App) -> bool { !a.settings.folders.is_empty() || a.server is .Some(_) }
+
+/// Percentage downloaded of the song about to play; `.None` if the final size isn't known.
+pub fn App.downloaded(a: App) -> Option<u64> {
+    let .Some(path) = a.waiting else { return .None }
+    let .Some(i) = a.index_of(path) else { return .None }
+    let size = a.tracks[i].size
+    if size == 0 || a.received > size || !a.native(i) { .None } else { .Some(a.received * 100 / size) }
+}
+
+priv fn App.native(a: App, i: u64) -> bool {
+    let .Some(s) = a.server else { return false }
+    if menura.subsonic.Fetch.of(s, a.tracks[i]) is .Some(f) { f.native } else { false }
+}
+
+/// Whether what is playing is a conversion made by the server.
+priv fn App.converted(a: App) -> bool {
+    let .Some(i) = a.queue.current() else { return false }
+    let .Some(src) = a.source else { return false }
+    a.tracks[i].remote() && src.codec.name() != a.tracks[i].codec
 }
 
 /// Linear gain of the volume control. It's cubic, closer to how we hear; at 100 % it is exactly 1
@@ -209,7 +255,7 @@ pub fn App.direct(a: App) -> bool { a.settings.device != menura.alsa.SYSTEM }
 pub fn App.verdict(a: App) -> Option<menura.chain.Verdict> {
     if a.phase is .Stopped { return .None }
     let .Some(src) = a.source else { return .None }
-    .Some(menura.chain.judge(src, a.device, a.hardware, a.settings_gain()))
+    .Some(menura.chain.judge(src, a.device, a.hardware, a.settings_gain(), a.converted()))
 }
 
 /// Height of the list area, given the window's.
@@ -289,7 +335,10 @@ pub fn App.update(
             .Paused => send(engine, .Play)
             .Stopped => if a.selected is .Some(i) { a.start(i, engine) } else { a.advance(false, engine) }
         }
-        .Stop => send(engine, .Stop)
+        .Stop => {
+            a.waiting = .None
+            send(engine, .Stop)
+        }
         .Next => a.advance(false, engine)
         .Previous => {
             // As in any player: if the song is already well under way, go back to its start.
@@ -349,6 +398,24 @@ pub fn App.update(
             a.rescan(library)
         }
         .Rescan => a.rescan(library)
+        .ServerAddress(text) => a.server_address = text
+        .ServerUser(text) => a.server_user = text
+        .ServerPassword(change) => { let _ = a.server_password.apply_change(change) }
+        .Connect => if !a.connecting {
+            let .Some(url) = menura.subsonic.address(a.server_address) else {
+                a.message = .Some(.ServerBadAddress)
+                return
+            }
+            a.connecting = true
+            let _ = library.send(.Connect { url, user: a.server_user.trim().clone(), password: a.server_password.value.clone() })
+        }
+        .Disconnect => if a.server is .Some(s) {
+            let _ = library.send(.Forget { server: s.clone() })
+            a.server = .None
+            a.waiting = .None
+            a.ready = .None
+            a.rescan(library)
+        }
         .DeviceMenu => a.device_menu = !a.device_menu
         .PickDevice(i) => {
             a.device_menu = false
@@ -397,7 +464,7 @@ priv fn App.start(mut a: App, i: u64, engine: std.sync.Channel<menura.engine.Com
 }
 
 /// Moves to the next one. At the end of the list, it stops.
-priv fn App.advance(mut a: App, auto: bool, engine: std.sync.Channel<menura.engine.Command>) {
+fn App.advance(mut a: App, auto: bool, engine: std.sync.Channel<menura.engine.Command>) {
     if a.queue.next(auto) is .Some(i) { a.load(i, engine) }
 }
 
@@ -406,11 +473,39 @@ priv fn App.load(mut a: App, i: u64, engine: std.sync.Channel<menura.engine.Comm
     a.selected = .Some(i)
     a.position_ms = 0
     a.reveal(i)
-    send(engine, .Load { path: a.tracks[i].path.clone() })
+    let path = a.tracks[i].path.clone()
+    a.waiting = .None
+    if !a.tracks[i].remote() {
+        send(engine, .Load { path })
+    } else if a.ready_file(i) is .Some(file) {
+        send(engine, .Load { path: file })
+    } else if a.server is .None {
+        send(engine, .Stop)
+        a.message = .Some(.ServerUnreachable)
+    } else {
+        // `sync` asks for it, and it plays when it arrives.
+        send(engine, .Stop)
+        a.received = 0
+        a.waiting = .Some(path)
+    }
+}
+
+/// The downloaded file of song `i`, if it is this version of it from the current server.
+priv fn App.ready_file(a: App, i: u64) -> Option<str> {
+    let .Some(r) = a.ready else { return .None }
+    let .Some(server) = a.server else { return .None }
+    let .Some(f) = menura.subsonic.Fetch.of(server, a.tracks[i]) else { return .None }
+    if f == r.fetch { .Some(r.file.clone()) } else { .None }
+}
+
+/// Whether a download is still of use: the song is there, it is the same version and it comes
+/// from the current server.
+priv fn App.current_fetch(a: App, f: menura.subsonic.Fetch) -> bool {
+    if a.fetch_of(f.track) is .Some(now) { now == f } else { false }
 }
 
 pub fn App.rescan(mut a: App, library: std.sync.Channel<menura.jobs.LibraryJob>) {
-    let _ = library.send(.Scan { folders: a.settings.folders.clone(), known: a.tracks.clone() })
+    let _ = library.send(.Scan { folders: a.settings.folders.clone(), server: a.server.clone(), known: a.tracks.clone() })
 }
 
 priv fn App.use_device(mut a: App, name: str, engine: std.sync.Channel<menura.engine.Command>) needs { std.sys.Clock } {
@@ -441,20 +536,61 @@ pub fn App.sync(
     engine: std.sync.Channel<menura.engine.Command>,
     library: std.sync.Channel<menura.jobs.LibraryJob>,
     helper: std.sync.Channel<menura.jobs.HelperJob>,
+    wants: std.sync.Mutex<menura.jobs.Wants>,
+    songs: std.sync.Channel<bool>,
+    covers: std.sync.Channel<bool>,
 ) needs { std.sys.Clock, std.sys.Fs } {
     let now = std.sys.Clock.now()
     let dt = std.num.min((now - std.num.min(a.ticked_ns, now)).to_f32() / 1.0e9, 0.25)
     a.ticked_ns = now
     a.sync_engine(status, now, dt, engine)
-    a.sync_results(results, library)
+    a.sync_results(results, engine, library)
+    a.sync_downloads(wants, songs)
 
     let want = if a.shown() is .Some(i) { a.tracks[i].path.clone() } else { "" }
     if want != a.art_for {
         a.art_for = want.clone()
         a.drop_art = true
-        if !want.is_empty() { let _ = helper.send(.Cover { path: want }) }
+        if a.remote_cover() is .Some(c) {
+            wants.with { mut w => w.cover = .Some(c.clone()) }
+            let _ = covers.try_send(true)
+        } else if !want.is_empty() && !want.starts_with(menura.library.REMOTE) { let _ = helper.send(.Cover { path: want }) }
     }
     if a.unsaved_since is .Some(t) { if now > t + 1_000_000_000 { a.save() } }
+}
+
+/// The cover to ask the server for, if the song shown is one of its own.
+priv fn App.remote_cover(a: App) -> Option<menura.jobs.RemoteCover> {
+    let .Some(i) = a.shown() else { return .None }
+    let .Some(server) = a.server else { return .None }
+    let t = a.tracks[i]
+    if t.cover.is_empty() { return .None }
+    .Some(menura.jobs.RemoteCover { server: server.clone(), track: t.path.clone(), id: t.cover.clone() })
+}
+
+/// Asks for the song about to play or, if there is none, for the one that will follow, so that it
+/// starts without waiting.
+fn App.sync_downloads(mut a: App, wants: std.sync.Mutex<menura.jobs.Wants>, songs: std.sync.Channel<bool>) {
+    let first: Option<menura.subsonic.Fetch> = if a.waiting is .Some(play) { a.fetch_of(play) } else { .None }
+    let second: Option<menura.subsonic.Fetch> = .None
+    if a.waiting is .None && !(a.phase is .Stopped) && a.queue.peek() is .Some(i) {
+        if a.server is .Some(server) && a.ready_file(i) is .None { second = menura.subsonic.Fetch.of(server, a.tracks[i]) }
+    }
+    // Compared whole, so that another server or version of the same song is asked for again.
+    if a.asked_play == first && a.asked_next == second { return }
+    a.asked_play = first.clone()
+    a.asked_next = second.clone()
+    wants.with { mut w =>
+        w.play = first.clone()
+        w.next = second.clone()
+    }
+    let _ = songs.try_send(true)
+}
+
+fn App.fetch_of(a: App, path: str) -> Option<menura.subsonic.Fetch> {
+    let .Some(server) = a.server else { return .None }
+    let .Some(i) = a.index_of(path) else { return .None }
+    menura.subsonic.Fetch.of(server, a.tracks[i])
 }
 
 priv fn App.sync_engine(
@@ -475,6 +611,8 @@ priv fn App.sync_engine(
         }
         if s.errors > a.errors {
             a.errors = s.errors
+            // If it was a downloaded file that is no longer there, next time it's downloaded again.
+            a.ready = .None
             a.message = .Some(.CantPlay { detail: s.error.clone() })
         }
         if a.source is .Some(src) {
@@ -485,15 +623,28 @@ priv fn App.sync_engine(
         }
     }
     if a.source is .Some(src) { a.analyzer.analyze(src.sample_rate, dt) }
-    if ended { a.advance(true, engine) }
+    // If another song is already on its way, the end of the previous one no longer matters.
+    if ended && a.waiting is .None { a.advance(true, engine) }
 }
 
 fn App.sync_results(
-    mut a: App, results: std.sync.Mutex<menura.jobs.Results>, library: std.sync.Channel<menura.jobs.LibraryJob>,
+    mut a: App, results: std.sync.Mutex<menura.jobs.Results>,
+    engine: std.sync.Channel<menura.engine.Command>, library: std.sync.Channel<menura.jobs.LibraryJob>,
 ) needs { std.sys.Clock } {
     let scan: Option<menura.library.Scan> = .None
     let picked: Option<str> = .None
+    let connected: Option<menura.subsonic.Server> = .None
+    let ready: Option<menura.jobs.Ready> = .None
+    let failed: Option<(menura.subsonic.Fetch, menura.subsonic.Problem)> = .None
     results.with { mut r =>
+        a.received = r.received
+        connected = std.mem.take(mut r.connected)
+        ready = std.mem.take(mut r.ready)
+        failed = std.mem.take(mut r.failed)
+        if std.mem.take(mut r.refused) is .Some(p) {
+            a.connecting = false
+            a.message = .Some(problem_text(p))
+        }
         a.scanning = r.scanning
         a.done = r.done
         a.total = r.total
@@ -513,7 +664,37 @@ fn App.sync_results(
         }
     }
     if move scan is .Some(s) { a.adopt(move s) }
+    if connected is .Some(s) {
+        a.connecting = false
+        a.server = .Some(s.clone())
+        a.server_password = ui.TextField {}
+        a.rescan(library)
+    }
+    // A download from another server, or of an older version of the song, is of no use.
+    if ready is .Some(r) && a.current_fetch(r.fetch) {
+        a.ready = .Some(r.clone())
+        if a.waiting == .Some(r.fetch.track) {
+            a.waiting = .None
+            send(engine, .Load { path: r.file.clone() })
+        }
+    }
+    // If it was only being prepared, it's tried again when its turn comes.
+    if failed is .Some(f) && a.current_fetch(f.0) && a.waiting == .Some(f.0.track) {
+        a.waiting = .None
+        a.message = .Some(problem_text(f.1))
+    }
     if picked is .Some(dir) { a.add_folder(dir, library) }
+}
+
+priv fn problem_text(p: menura.subsonic.Problem) -> menura.i18n.Text {
+    match p {
+        .Unreachable | .Cancelled => .ServerUnreachable
+        .Untrusted => .ServerUntrusted
+        .Denied => .ServerDenied
+        .Moved => .ServerMoved
+        .Answer { detail } => .ServerAnswer { detail: detail.clone() }
+        .Disk { why } => .CantSaveSong { why: why.clone() }
+    }
 }
 
 /// Replaces the list with the freshly scanned one without losing the current song or the selection.
@@ -524,6 +705,7 @@ fn App.adopt(mut a: App, move s: menura.library.Scan) {
     if s.offline.len() > 0 { a.message = .Some(.FolderOffline { path: s.offline[0].clone() }) }
     else if s.broken == 1 { a.message = .Some(.Unreadable { name: broken }) }
     else if s.broken > 1 { a.message = .Some(.UnreadableMany { n: s.broken, name: broken }) }
+    if s.problem is .Some(p) { a.message = .Some(problem_text(p)) }
     if s.tracks == a.tracks { return }
     a.tracks = std.mem.take(mut s.tracks)
     a.queue.reset(a.tracks.len(), a.index_of(playing))

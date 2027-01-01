@@ -275,6 +275,8 @@ test "the language is the one in the settings or, failing that, the system one, 
 
 test "the appearance read at startup isn't lost until the helper queries the desktop" {
     provide { std.sys.Host } {
+        let engine = std.sync.Channel.new<menura.engine.Command>(16)
+        defer std.sync.Channel.release(move engine)
         let library = std.sync.Channel.new<menura.jobs.LibraryJob>(16)
         defer std.sync.Channel.release(move library)
         let results = std.sync.Mutex.new(menura.jobs.Results {})
@@ -282,10 +284,169 @@ test "the appearance read at startup isn't lost until the helper queries the des
         let a = sample(0)
         a.system_dark = true
         a.accent = .Some(0x1f9ede)
-        a.sync_results(results, library)
+        a.sync_results(results, engine, library)
         assert a.system_dark && a.accent == .Some(0x1f9ede)
         results.with { mut r => r.appearance = .Some(menura.desktop.Appearance { dark: false }) }
-        a.sync_results(results, library)
+        a.sync_results(results, engine, library)
         assert !a.system_dark && a.accent == .None
     }
+}
+
+/// Song `id` of a server, in a format Menura doesn't read.
+priv fn remote(id: str) -> menura.library.Track {
+    menura.library.Track { path: "subsonic:$id", codec: "MP3", bits: 0, title: id.clone(), size: 200, cover: "c$id", ..track("") }
+}
+
+/// Song `id` of `server`, downloaded to `file`.
+priv fn arrived(server: menura.subsonic.Server, id: str, file: str) -> menura.jobs.Ready {
+    let fetch = menura.subsonic.Fetch { server: server.clone(), track: "subsonic:$id", id: id.clone(), size: 200, native: false }
+    menura.jobs.Ready { fetch, file: file.clone() }
+}
+
+test "a server's song plays when it arrives, and the next one is prepared meanwhile" {
+    provide { std.sys.Host } {
+        let engine = std.sync.Channel.new<menura.engine.Command>(16)
+        defer std.sync.Channel.release(move engine)
+        let library = std.sync.Channel.new<menura.jobs.LibraryJob>(16)
+        defer std.sync.Channel.release(move library)
+        let songs = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(move songs)
+        let results = std.sync.Mutex.new(menura.jobs.Results {})
+        defer { let _ = std.sync.Mutex.into_inner(move results) }
+        let wants = std.sync.Mutex.new(menura.jobs.Wants {})
+        defer { let _ = std.sync.Mutex.into_inner(move wants) }
+        let a = sample(1)
+        let m = menura.subsonic.Server.new("https://m", "u", "p", "s")
+        a.server = .Some(m.clone())
+        a.adopt(menura.library.Scan { tracks: [track("/0"), remote("1"), remote("2")] })
+
+        a.update(.PlayTrack(1), engine, library)
+        assert sent(engine) == "stop " && a.waiting == .Some("subsonic:1")
+        a.sync_downloads(wants, songs)
+        assert wants.with { mut w => w.turn() == a.fetch_of("subsonic:1") && w.next is .None }
+        // One that arrives late, for a song no longer wanted, doesn't play.
+        results.with { mut r => r.ready = .Some(arrived(m, "9", "/9.flac")) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == "" && a.waiting is .Some(_)
+        results.with { mut r => r.ready = .Some(arrived(m, "1", "/1.flac")) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == "load/1.flac " && a.waiting is .None
+
+        a.phase = .Playing
+        a.sync_downloads(wants, songs)
+        assert wants.with { mut w => w.play is .None && w.turn() == a.fetch_of("subsonic:2") }
+        results.with { mut r => r.ready = .Some(arrived(m, "2", "/2.flac")) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == ""
+        a.advance(true, engine)
+        assert sent(engine) == "load/2.flac " && a.waiting is .None
+
+        // If it can't be brought, it says so and stops waiting; a local song doesn't wait at all.
+        a.update(.PlayTrack(1), engine, library)
+        results.with { mut r => r.failed = .Some((arrived(m, "1", "").fetch, menura.subsonic.Problem.Denied)) }
+        a.sync_results(results, engine, library)
+        assert a.waiting is .None && a.message == .Some(menura.i18n.Text.ServerDenied)
+        a.update(.PlayTrack(0), engine, library)
+        assert sent(engine) == "stop load/0 " && a.waiting is .None
+    }
+}
+
+test "a download from another server or of another version of the song isn't used" {
+    provide { std.sys.Host } {
+        let engine = std.sync.Channel.new<menura.engine.Command>(16)
+        defer std.sync.Channel.release(move engine)
+        let library = std.sync.Channel.new<menura.jobs.LibraryJob>(16)
+        defer std.sync.Channel.release(move library)
+        let songs = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(move songs)
+        let results = std.sync.Mutex.new(menura.jobs.Results {})
+        defer { let _ = std.sync.Mutex.into_inner(move results) }
+        let wants = std.sync.Mutex.new(menura.jobs.Wants {})
+        defer { let _ = std.sync.Mutex.into_inner(move wants) }
+        let a = sample(1)
+        let old = menura.subsonic.Server.new("https://old", "u", "p", "s")
+        let new = menura.subsonic.Server.new("https://new", "u", "p", "s")
+        a.server = .Some(old.clone())
+        a.adopt(menura.library.Scan { tracks: [track("/0"), remote("1")] })
+        a.update(.PlayTrack(1), engine, library)
+        a.sync_downloads(wants, songs)
+        results.with { mut r => r.ready = .Some(arrived(old, "1", "/old.flac")) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == "stop load/old.flac "
+
+        // Another server with a song of the same id: the old file isn't reused, and the song is
+        // asked for again from the new server.
+        a.server = .Some(new.clone())
+        a.update(.PlayTrack(1), engine, library)
+        assert sent(engine) == "stop " && a.waiting == .Some("subsonic:1")
+        a.sync_downloads(wants, songs)
+        assert wants.with { mut w => w.turn() == .Some(arrived(new, "1", "").fetch) }
+        // The old server's download, still on its way, neither plays nor fails the new one.
+        results.with { mut r => r.ready = .Some(arrived(old, "1", "/old.flac")) }
+        a.sync_results(results, engine, library)
+        results.with { mut r => r.failed = .Some((arrived(old, "1", "").fetch, menura.subsonic.Problem.Denied)) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == "" && a.waiting == .Some("subsonic:1") && a.message is .None
+        results.with { mut r => r.ready = .Some(arrived(new, "1", "/new.flac")) }
+        a.sync_results(results, engine, library)
+        assert sent(engine) == "load/new.flac " && a.waiting is .None
+
+        // A new version of the song on the same server is downloaded again.
+        a.adopt(menura.library.Scan { tracks: [track("/0"), menura.library.Track { size: 300, ..remote("1") }] })
+        a.update(.PlayTrack(1), engine, library)
+        assert sent(engine) == "stop " && a.waiting == .Some("subsonic:1")
+    }
+}
+
+test "connecting keeps the server and forgets the password; a refusal keeps the form" {
+    provide { std.sys.Host } {
+        let engine = std.sync.Channel.new<menura.engine.Command>(16)
+        defer std.sync.Channel.release(move engine)
+        let library = std.sync.Channel.new<menura.jobs.LibraryJob>(16)
+        defer std.sync.Channel.release(move library)
+        let results = std.sync.Mutex.new(menura.jobs.Results {})
+        defer { let _ = std.sync.Mutex.into_inner(move results) }
+        let a = sample(0)
+        a.update(.Connect, engine, library)
+        assert !a.connecting && a.message == .Some(menura.i18n.Text.ServerBadAddress)
+        a.update(.ServerAddress("music.example.com"), engine, library)
+        a.server_password.set("sesame")
+        a.update(.Connect, engine, library)
+        assert a.connecting
+        assert library.try_recv().ok() is .Some(.Connect { url: "https://music.example.com", password: "sesame", .. })
+        results.with { mut r => r.refused = .Some(menura.subsonic.Problem.Unreachable) }
+        a.sync_results(results, engine, library)
+        assert !a.connecting && a.server is .None && a.server_password.value == "sesame"
+        let s = menura.subsonic.Server.new("https://music.example.com", "", "sesame", "s")
+        results.with { mut r => r.connected = .Some(s.clone()) }
+        a.sync_results(results, engine, library)
+        assert a.server == .Some(s.clone()) && a.server_password.value.is_empty()
+        assert library.try_recv().ok() is .Some(.Scan { server: .Some(_), .. })
+        a.update(.Disconnect, engine, library)
+        assert a.server is .None && library.try_recv().ok() is .Some(.Forget { .. })
+        assert library.try_recv().ok() is .Some(.Scan { server: .None, .. })
+        // If the credentials couldn't be deleted, the server comes back with the reason.
+        results.with { mut r =>
+            r.connected = .Some(s.clone())
+            r.message = .Some(.CantForgetServer { why: "Denied" })
+        }
+        a.sync_results(results, engine, library)
+        assert a.server == .Some(s) && a.message == .Some(menura.i18n.Text.CantForgetServer { why: "Denied" })
+    }
+}
+
+test "a conversion made by the server is never bit-perfect" {
+    let a = sample(0)
+    a.adopt(menura.library.Scan { tracks: [remote("1")] })
+    a.queue.select(0)
+    a.phase = .Playing
+    a.source = .Some(menura.codec.Info { codec: .Flac, sample_rate: 44100, channels: 2, bits: 16, frames: 0 })
+    a.device = menura.alsa.DeviceInfo { kind: "HW", sample: .S32, sample_rate: 44100, direct: true }
+    let .Some(j) = a.verdict() else { fail std.NotFound {} }
+    assert j.reason == .Converted
+    // The FLAC doesn't say how long it is; the server did.
+    assert a.duration_ms() == 1000
+    a.tracks[0].codec = "FLAC"
+    let .Some(k) = a.verdict() else { fail std.NotFound {} }
+    assert k.reason == .BitPerfect
 }

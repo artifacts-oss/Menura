@@ -51,6 +51,7 @@ in a Docker container (Debian 12) with the required headers. To build without Do
 |---|---|
 | `src/audio` | Format readers (`codec`), output (`alsa`, `kernel`, `realtime`), engine (`engine`), spectrum and signal verdict (`chain`) |
 | `src/library` | Songs, tags, covers, scanning and data files |
+| `src/subsonic` | Music server: account and request signing (`server`), API (`api`), downloads and their cache (`cache`) |
 | `src/app` | Application state and the messages that change it |
 | `src/view` | Drawing; it changes nothing, it only sends messages |
 | `src/i18n` | Interface texts: one file per language |

@@ -2,13 +2,14 @@
 ///
 ///     interface (main thread) ──commands──▶ audio engine ──▶ ALSA
 ///            │      ▲────status (Mutex)───────┘
-///            ├──────▶ library: scanning and folder picker
-///            └──────▶ helper: covers and sound card status
+///            ├──────▶ library: scanning, server and folder picker
+///            ├──────▶ helper: covers and sound card status
+///            └──────▶ downloads, covers: songs and covers from the server
 namespace menura
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } {
-        provide { menura.alsa.Alsa, menura.codec.VorbisFile, menura.desktop.Libc, ui.WindowHost } { start() }
+        provide { menura.alsa.Alsa, menura.codec.VorbisFile, menura.desktop.Libc, ui.WindowHost, http.DnsLookup } { start() }
     }
 }
 
@@ -16,6 +17,7 @@ priv fn start() -> u8
     needs {
         menura.alsa.Alsa, menura.codec.VorbisFile, menura.desktop.Libc, ui.WindowHost, std.Unsafe, std.tasks.Tasks,
         std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio,
+        http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
     }
 {
     let found = try menura.store.Paths.find()
@@ -27,6 +29,7 @@ priv fn start() -> u8
     let tracks = menura.store.load_library(paths.library)
     let app = menura.app.App.new(settings, paths, tracks, std.sys.Clock.now())
     app.system_lang = menura.i18n.system()
+    app.server = menura.store.load_server(paths.server)
     // The desktop's appearance before the first frame, so we don't open light and switch to dark.
     let look = menura.desktop.appearance()
     app.system_dark = look.dark
@@ -44,24 +47,40 @@ priv fn start() -> u8
     let results = std.sync.Mutex.new(menura.jobs.Results {})
     defer { let _ = std.sync.Mutex.into_inner(move results) }
 
+    // Only says there is something new in `wants`: with one notice waiting, more add nothing.
+    let songs = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move songs)
+    let covers = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move covers)
+    let wants = std.sync.Mutex.new(menura.jobs.Wants {})
+    defer { let _ = std.sync.Mutex.into_inner(move wants) }
+
     scope {
         let device = settings.device.clone()
-        let file = paths.library.clone()
         let t1 = fork { menura.engine.run(engine, status, device) }
-        let t2 = fork { menura.jobs.library(library, results, file) }
+        // A TLS layer belongs to its thread.
+        let t2 = fork { provide { http.tls.Live } { provide { menura.subsonic.Web.Live } { menura.jobs.library(library, wants, results, paths) } } }
         let t3 = fork { menura.jobs.helper(helper, results) }
+        let t4 = fork { provide { http.tls.Live } { menura.jobs.downloads(songs, wants, results, paths.songs) } }
+        let t5 = fork { provide { http.tls.Live } { provide { menura.subsonic.Web.Live } { menura.jobs.remote_covers(covers, wants, results) } } }
 
         let _ = engine.send(.Gain(app.settings_gain()))
-        if !settings.folders.is_empty() { app.rescan(library) }
-        let code = window(mut app, engine, library, helper, status, results)
+        if app.has_sources() { app.rescan(library) }
+        let code = window(mut app, engine, library, helper, wants, songs, covers, status, results)
         app.save()
 
+        wants.with { mut w => w.closing = true }
+        songs.close()
+        covers.close()
         engine.close()
         library.close()
         helper.close()
         std.tasks.Task.join_ok(move t1)
         std.tasks.Task.join_ok(move t2)
         std.tasks.Task.join_ok(move t3)
+        // Nothing of theirs is worth waiting for: cancelling cuts the connections.
+        std.tasks.Task.cancel(move t4)
+        std.tasks.Task.cancel(move t5)
         code
     }
 }
@@ -74,6 +93,9 @@ priv fn window(
     engine: std.sync.Channel<menura.engine.Command>,
     library: std.sync.Channel<menura.jobs.LibraryJob>,
     helper: std.sync.Channel<menura.jobs.HelperJob>,
+    wants: std.sync.Mutex<menura.jobs.Wants>,
+    songs: std.sync.Channel<bool>,
+    covers: std.sync.Channel<bool>,
     status: std.sync.Mutex<menura.engine.Status>,
     results: std.sync.Mutex<menura.jobs.Results>,
 ) -> u8 needs { ui.WindowHost, std.sys.Clock, std.sys.Fs } {
@@ -96,7 +118,7 @@ priv fn window(
             },
             { _, a, mut v => menura.view.draw(a, mut v) },
             { mut a, move msg, mut c =>
-                if msg is .Tick { a.sync(status, results, engine, library, helper) }
+                if msg is .Tick { a.sync(status, results, engine, library, helper, wants, songs, covers) }
                 if msg is .Quit { c.quit() }
                 let opening = msg is .ToggleSearch && !a.search_visible()
                 a.update(move msg, engine, library)

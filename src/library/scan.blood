@@ -12,6 +12,21 @@ pub struct Scan {
     pub broken_path: str = ""
     /// Configured folders that aren't available (an unmounted disk, for example).
     pub offline: Vec<str> = []
+    /// Why the server's songs couldn't be updated.
+    pub problem: Option<menura.subsonic.Problem> = .None
+}
+
+/// Adds the server's songs or, if it hasn't answered, those already known: losing the connection
+/// shouldn't empty the library, just like disconnecting a disk.
+pub fn Scan.add_remote(mut s: Scan, found: Result<Vec<Track>, menura.subsonic.Problem>, known: [Track]) {
+    match found {
+        .Ok(tracks) => for t in tracks { s.tracks.push(t.clone()) }
+        .Err(p) => {
+            s.problem = .Some(p.clone())
+            for t in known { if t.remote() { s.tracks.push(t.clone()) } }
+        }
+    }
+    s.tracks.sort_by { a, b => a.order(b) }
 }
 
 /// Scans `folders` starting from what was already known. `progress` receives (done, total).

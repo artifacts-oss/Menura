@@ -1,4 +1,5 @@
-/// Covers: the one embedded in the file or, if there is none, the image in its folder.
+/// Covers: the one embedded in the file or, if there is none, the image in its folder. Those of a
+/// server's songs come from the server.
 namespace menura.art
 
 /// RGBA image ready to show.
@@ -10,10 +11,11 @@ pub enum Origin {
     Embedded
     /// An image in the folder, with its name.
     File { name: str }
+    Server
 }
 
 /// Maximum side in pixels: twice the on-screen size, for high-density displays.
-priv const MAX_SIDE: u32 = 576
+pub const MAX_SIDE: u32 = 576
 priv const MAX_PIXELS: u64 = 64_000_000
 
 /// Usual names, in order of preference.
@@ -48,7 +50,7 @@ priv fn folder_image(entries: [std.sys.DirEntry]) -> Option<str> {
     .None
 }
 
-priv fn decode(raw: [u8], origin: Origin) -> Option<Cover> {
+pub fn decode(raw: [u8], origin: Origin) -> Option<Cover> {
     let decoded = try image.decode(raw, image.Caps { max_pixels: MAX_PIXELS })
     let .Ok(full) = move decoded else { return .None }
     let side = std.num.max(full.w, full.h)

@@ -96,7 +96,10 @@ fn header_bar(a: menura.app.App, p: Palette, w: f32, mut v: ui.View<menura.app.M
 }
 
 fn summary(a: menura.app.App) -> str {
-    if a.scanning { return a.t(.Reading { done: a.done, total: a.total }) }
+    if a.waiting is .Some(_) {
+        return a.t(if a.downloaded() is .Some(percent) { .DownloadingPercent { percent } } else { .Downloading })
+    }
+    if a.scanning { return scan_progress(a) }
     let n = a.tracks.len()
     if a.matches.len() != n { return a.t(.Filtered { shown: a.matches.len(), total: n }) }
     a.t(.Songs { n })
@@ -382,6 +385,7 @@ fn verdict_reason(a: menura.app.App, r: menura.chain.Reason) -> str {
         .SoundServer => .WhySoundServer
         .Float => .WhyFloat
         .Lossy => .WhyLossy
+        .Converted => .WhyConverted
         .BitPerfect => .WhyBitPerfect
     })
 }

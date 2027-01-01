@@ -1,0 +1,128 @@
+namespace menura.subsonic
+
+/// A server that answers from a list of (part of the address, body) pairs and counts the requests.
+priv service Asked { fn count() -> u64 }
+
+priv layer Web.Fixed(answers: Vec<(str, str)>): Web, Asked {
+    let asked: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn get(link: str) -> Vec<u8> fails { Problem } {
+        let _ = asked.fetch_add(1, .Relaxed)
+        for a in answers { if link.contains(a.0) { return std.slice.to_vec(std.bytes.of_str(a.1)) } }
+        fail Problem.Unreachable
+    }
+
+    fn count() -> u64 { asked.load(.Relaxed) }
+}
+
+priv fn ok(content: str) -> str {
+    let head = r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","extra":[1]"#
+    "$head$content}}"
+}
+
+priv fn sample() -> Server { Server.new("https://m.example", "joe", "sesame", "c19b2d") }
+
+priv fn always(_n: u64) -> bool { true }
+
+test "lists the songs page by page until there is nothing new" {
+    let first = r#","searchResult3":{"song":[
+        {"id":"a1","isDir":false,"title":"Uno","artist":"X","displayArtist":"X feat. Y","displayAlbumArtist":"X","album":"L","year":1997,
+         "track":3,"discNumber":2,"coverArt":"mf-a1","suffix":"flac","size":1000,"duration":61,"bitDepth":24,"samplingRate":96000,"channelCount":2},
+        {"id":"v1","isDir":false,"isVideo":true,"title":"Clip","suffix":"mp4"},
+        {"id":"b2","isDir":false,"title":"Dos","artist":"Z","suffix":"mp3","size":500,"duration":10,"bitDepth":0,"samplingRate":44100,"channelCount":2}]}"#
+    // The last page repeats a song: a server that ignores the offset doesn't go on forever.
+    let last = r#","searchResult3":{"song":[{"id":"b2","isDir":false,"title":"Dos"}]}"#
+    provide { Web.Fixed([("/ping?", ok(",\"openSubsonic\":true")), ("songOffset=0", ok(first)), ("songOffset=3", ok(last))]) } {
+        let found = songs(sample(), always)?
+        assert Asked.count() == 3 && found.len() == 2
+        let t = found[0]
+        assert t.path == "subsonic:a1" && t.remote() && t.remote_id() == "a1" && t.file_name() == ""
+        assert t.title == "Uno" && t.artist == "X feat. Y" && t.album_artist == "X" && t.date == "1997" && t.disc == 2 && t.track == 3
+        assert t.format_label() == "FLAC 24/96" && t.duration_ms == 61_000 && t.cover == "mf-a1" && t.has_cover
+        assert found[1].format_label() == "MP3 44.1"
+        // Searching doesn't go through the identifier, which nobody sees.
+        assert !t.matches(menura.library.search_words("a1")) && t.matches(menura.library.search_words("uno 1997"))
+        assert Fetch.of(sample(), t) is .Some(Fetch { native: true, .. }) && Fetch.of(sample(), found[1]) is .Some(Fetch { native: false, .. })
+    }
+}
+
+test "a server without OpenSubsonic is read album by album" {
+    let list = r#","albumList2":{"album":[{"id":"7","name":"L"},{"id":"8","name":"M"}]}"#
+    let album = r#","album":{"id":"7","song":[{"id":"1","isDir":false,"title":"Uno","suffix":"flac","duration":5}]}"#
+    let other = r#","album":{"id":"8","song":[{"id":"2","isDir":false,"title":"Dos","suffix":"ogg","duration":5}]}"#
+    let answers: Vec<(str, str)> = [
+        ("/ping?", ok("")), ("offset=0", ok(list)), ("offset=2", ok(",\"albumList2\":{}")), ("id=7", ok(album)), ("id=8", ok(other)),
+    ]
+    provide { Web.Fixed(answers) } {
+        let found = songs(sample(), always)?
+        assert found.len() == 2 && found[0].format_label() == "FLAC" && found[1].codec == "Ogg Vorbis"
+        assert (try songs(sample(), { _ => false })) is .Err(.Cancelled)
+    }
+}
+
+test "tells wrong credentials from other refusals and from what isn't Subsonic" {
+    let failed = r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#
+    provide { Web.Fixed([("/ping?", failed)]) } { assert (try ping(sample())) is .Err(.Denied) }
+    provide { Web.Fixed([("/ping?", "<html>")]) } { assert (try ping(sample())) is .Err(.Answer { .. }) }
+    provide { Web.Fixed([]) } { assert (try ping(sample())) is .Err(.Unreachable) }
+    let gone = r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"data not found"}}}"#
+    assert problem_in(std.bytes.of_str(gone)) == Problem.Answer { detail: "data not found" }
+}
+
+test "recognizes what has been downloaded by its content" {
+    provide { std.sys.Host } {
+        assert sniff(std.sys.Fs.read("testdata/sine.ogg")?) == .Some("ogg")
+        let opus = Vec.filled<u8>(64, 0)
+        for i in 0..4u64 { opus[i] = b"OggS"[i] }
+        for i in 0..8u64 { opus[28 + i] = b"OpusHead"[i] }
+        assert sniff(opus) == .None && sniff(b"") == .None && sniff(b"fLaC") == .Some("flac")
+        assert sniff(b"RIFF....WAVE") == .Some("wav") && sniff(b"ID3\x03\x00\x00\x00\x00\x00\x00\xff\xfb") == .None
+    }
+}
+
+test "the cache finds what it has and deletes what hasn't been used for longest" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("menura")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let files: Vec<str> = []
+        for id in ["a", "b", "c"] {
+            let f = Fetch { server: sample(), track: id.clone(), id: id.clone(), size: 1, native: true }
+            assert cached(dir, f) is .None
+            let path = "$dir/${f.key()}.flac"
+            std.sys.Fs.write(path, Vec.filled<u8>(100, 0))?
+            let old = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000 * (files.len().to_i64() + 1) })
+            std.sys.Fs.set_times(path, old, old)?
+            files.push(path)
+        }
+        // Using "a" makes "b" the oldest.
+        let a = Fetch { server: sample(), track: "a", id: "a", size: 1, native: true }
+        assert cached(dir, a) == .Some(files[0].clone())
+        std.sys.Fs.write("$dir/x.part", Vec.filled<u8>(100, 0))?
+        trim(dir, files[2], 200)
+        assert std.sys.Fs.exists(files[0])? && !std.sys.Fs.exists(files[1])? && std.sys.Fs.exists(files[2])?
+        assert std.sys.Fs.exists("$dir/x.part")?
+        // The one about to play stays even if it alone goes over the limit.
+        trim(dir, files[2], 0)
+        assert !std.sys.Fs.exists(files[0])? && std.sys.Fs.exists(files[2])?
+        // The same identifier on another server, or another size, is another file.
+        assert cached(dir, Fetch { size: 2, ..a.clone() }) is .None
+    }
+}
+
+test "the credentials are saved for their owner only" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("menura")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/config/server.json"
+        assert menura.store.load_server(path) is .None
+        menura.store.save_server(path, sample())?
+        assert menura.store.load_server(path) == .Some(sample())
+        assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+        assert !std.sys.Fs.read_text(path)?.contains("sesame")
+        menura.store.forget_server(path)?
+        assert menura.store.load_server(path) is .None
+        // Forgetting a server that is already gone isn't an error.
+        menura.store.forget_server(path)?
+    }
+}

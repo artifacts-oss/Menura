@@ -78,6 +78,19 @@ the System output. Pick the System output to hear Menura and other programs at t
 The badge next to the output selector says whether playback is *bit-perfect*; clicking it explains why. The volume is
 digital: only at 100 % are the samples left intact.
 
+### Music server
+
+Menura plays the music on a [Navidrome](https://www.navidrome.org) server, or on another one compatible with the Subsonic
+API 1.13 or later. Connect in Preferences → Music server; its songs join the ones in your folders.
+
+- Each song is downloaded whole before it plays, and the next one is prepared meanwhile. WAV, FLAC and Ogg Vorbis arrive
+  untouched and can be bit-perfect. For the rest, such as MP3 or AAC, the server converts them to FLAC, and the badge says so.
+- The password isn't saved, only a token derived from it. That token is enough to sign in to the server, so the file with it can
+  only be read by its owner. To use an API key instead, leave the user name empty.
+- An address without a scheme uses HTTPS. The server needs TLS 1.3 and a certificate the system trusts. Blood's TLS library
+  is young and hasn't been audited: over the Internet, a VPN is safer. `http://` isn't encrypted.
+- If the server doesn't answer, its songs stay in the library, and those already downloaded still play.
+
 ### If you hear clicks
 
 In the panel, "Audio thread" should say "Real time". If it says "Normal priority", `rtkit` or
@@ -88,9 +101,12 @@ its driver (after updating the NVIDIA one you have to reboot).
 ### Saved data
 
 - `~/.config/menura/settings.json`: folders, output, volume, shuffle, repeat, language and style.
+- `~/.config/menura/server.json`: address, user and token of the music server. "Disconnect" deletes it,
+  along with the downloaded songs.
+- `~/.cache/menura/songs`: songs downloaded from the server, up to 2 GiB; the least recently used are deleted first.
 - `~/.local/share/menura/library.json`: songs and metadata. It can be deleted: it is rebuilt on the next scan.
 
-`XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. It never writes to the music files.
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` are honored. It never writes to the music files.
 
 ## Contributing
 

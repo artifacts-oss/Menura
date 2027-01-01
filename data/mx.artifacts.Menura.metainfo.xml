@@ -24,6 +24,7 @@
       <li>Tells you when the signal is bit-perfect, and why it isn’t when something changes it</li>
       <li>Frequency spectrum, and details of the driver and the card</li>
       <li>Fast search across title, artist, album, genre and year</li>
+      <li>Music from a Navidrome server, or another one compatible with Subsonic</li>
     </ul>
     <ul xml:lang="es">
       <li>Reproduce ficheros WAV, FLAC y Ogg Vorbis</li>
@@ -31,6 +32,7 @@
       <li>Indica cuándo la señal es bit-perfect y, si algo la cambia, por qué</li>
       <li>Espectro de frecuencias y detalles del driver y de la tarjeta</li>
       <li>Búsqueda rápida por título, artista, álbum, género y año</li>
+      <li>Música de un servidor Navidrome u otro compatible con Subsonic</li>
     </ul>
   </description>
 

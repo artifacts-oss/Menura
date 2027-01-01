@@ -39,7 +39,14 @@ pub fn FlacReader.open(data: [u8]) -> FlacReader fails { Error } {
         fail Error { detail: "not a FLAC file" }
     }
     let body = data[start + 8..start + 42]
-    let dec = flac.Decoder.from_streaminfo(body) catch { e => fail Error { detail: "invalid FLAC header: $e" } }
+    let declared = flac.Decoder.from_streaminfo(body) catch { e => fail Error { detail: "invalid FLAC header: $e" } }
+    let i = declared.info()
+    // The total is only an estimate in files converted on the fly, and with it the decoder would
+    // reject a last block that ends elsewhere. Without it (36 bits at zero), it takes them all.
+    let open_ended = std.slice.to_vec(body)
+    open_ended[13] = open_ended[13] & 0xF0
+    for b in 14..18u64 { open_ended[b] = 0 }
+    let dec = flac.Decoder.from_streaminfo(open_ended) catch { e => fail Error { detail: "invalid FLAC header: $e" } }
     let first = start + 4
     loop {
         if first + 4 > data.len() { fail Error { detail: "incomplete FLAC metadata" } }
@@ -53,7 +60,6 @@ pub fn FlacReader.open(data: [u8]) -> FlacReader fails { Error } {
     // An ID3v1 tag stuck at the end isn't audio.
     if end - first > 128 && std.bytes.eq(data[end - 128..end - 125], b"TAG") { end -= 128 }
 
-    let i = dec.info()
     let info = Info {
         codec: .Flac
         sample_rate: i.format.sample_rate

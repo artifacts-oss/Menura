@@ -73,3 +73,14 @@ test "the order follows the record: artist, album, disc and track" {
     let got: Vec<str> = [t.path.clone() for t in ts]
     assert got == ["1", "2", "3", "4"]
 }
+
+test "a server that doesn't answer keeps its known songs" {
+    let song = Track { path: "subsonic:1", size: 0, modified_ns: 0, title: "a", artist: "", album: "", album_artist: "", genre: "", date: "", track: 0, disc: 0, has_cover: false, codec: "", sample_rate: 0, channels: 0, bits: 0, float: false, duration_ms: 0 }
+    let known: Vec<Track> = [song.clone(), Track { path: "/gone.flac", ..song.clone() }]
+    let s = Scan { tracks: [] }
+    s.add_remote(.Err(.Unreachable), known)
+    assert s.tracks == [song.clone()] && s.problem is .Some(.Unreachable)
+    let t = Scan { tracks: [] }
+    t.add_remote(.Ok([]), known)
+    assert t.tracks.is_empty() && t.problem is .None
+}

@@ -22,6 +22,21 @@ pub struct Track {
     pub bits: u32
     pub float: bool
     pub duration_ms: u64
+    /// Identifier of the cover on the server; empty in local songs.
+    pub cover: str = ""
+}
+
+/// How `path` starts in the songs of a server, followed by their identifier there.
+pub const REMOTE: str = "subsonic:"
+
+pub fn Track.remote(t: Track) -> bool { t.path.starts_with(REMOTE) }
+
+/// Its identifier on the server; empty in local songs.
+pub fn Track.remote_id(t: Track) -> str { if t.remote() { t.path[REMOTE.len()..t.path.len()].clone() } else { "" } }
+
+/// The file name; empty in the songs of a server, where the path is an internal identifier.
+pub fn Track.file_name(t: Track) -> str {
+    if t.remote() { "" } else { std.path.file_name(t.path) ?? t.path.clone() }
 }
 
 /// The title, or the file name if it has none.
@@ -31,6 +46,8 @@ pub fn Track.display_title(t: Track) -> str {
 
 /// Technical summary: `FLAC 24/96`.
 pub fn Track.format_label(t: Track) -> str {
+    // Older servers don't tell the sample rate.
+    if t.sample_rate == 0 { return t.codec.clone() }
     let rate = khz(t.sample_rate)
     if t.bits == 0 { "${t.codec} $rate" } else { "${t.codec} ${t.bits}${if t.float { "f" } else { "" }}/$rate" }
 }

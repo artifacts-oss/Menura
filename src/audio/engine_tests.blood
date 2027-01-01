@@ -46,6 +46,21 @@ test "the engine plays, pauses, seeks, changes volume, finishes and reports erro
     }
 }
 
+test "closing the channel cuts the song short" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } {
+        provide { menura.alsa.Alsa, menura.codec.VorbisFile } {
+            let commands = std.sync.Channel.new<Command>(16)
+            defer std.sync.Channel.release(move commands)
+            let status = std.sync.Mutex.new(Status.new())
+            defer { let _ = std.sync.Mutex.into_inner(move status) }
+            let _ = commands.send(.Load { path: "testdata/sine.ogg" })
+            commands.close()
+            run(commands, status, "null")
+            assert status.with { mut s => s.finished == 0 && s.source is .Some(_) }
+        }
+    }
+}
+
 test "a pause releases the card after a moment and playing again reopens it at the same point" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } {
         provide { menura.alsa.Alsa, menura.codec.VorbisFile } {

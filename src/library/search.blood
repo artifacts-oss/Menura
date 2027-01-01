@@ -15,7 +15,7 @@ pub fn search_words(query: str) -> Vec<str> {
 /// file name, in any order.
 pub fn Track.matches(t: Track, words: [str]) -> bool {
     if words.len() == 0 { return true }
-    let hay = fold("${t.display_title()} ${t.artist} ${t.album_artist} ${t.album} ${t.genre} ${t.date} ${std.path.file_name(t.path) ?? t.path}")
+    let hay = fold("${t.display_title()} ${t.artist} ${t.album_artist} ${t.album} ${t.genre} ${t.date} ${t.file_name()}")
     for w in words {
         if !hay.contains(w) { return false }
     }

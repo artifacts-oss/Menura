@@ -1,0 +1,182 @@
+/// The API methods used, over a `Web` that brings the answers. Speaks JSON.
+namespace menura.subsonic
+
+/// Why a request didn't work. Data only: the interface puts the text in the right language.
+@derive(Eq, Show)
+pub enum Problem {
+    /// The name doesn't resolve, nobody answers, or it takes too long.
+    Unreachable
+    /// The certificate isn't valid or there is no TLS version in common.
+    Untrusted
+    /// Wrong user name, password or API key.
+    Denied
+    /// It redirects to another address. It isn't followed: the credentials would go there too.
+    Moved
+    /// Any other refusal, with what the server says.
+    Answer { detail: str }
+    /// It can't be saved to disk.
+    Disk { why: str }
+    /// No longer wanted.
+    Cancelled
+}
+
+/// Brings the body of an address. A service so that the tests don't need a network.
+pub service Web {
+    fn get(link: str) -> Vec<u8> fails { Problem }
+}
+
+/// A song as the server describes it. Fields missing on older servers keep their default.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Song {
+    id: str
+    is_dir: bool = false
+    is_video: bool = false
+    title: str = ""
+    artist: str = ""
+    display_artist: str = ""
+    display_album_artist: str = ""
+    album: str = ""
+    genre: str = ""
+    year: u32 = 0
+    track: u32 = 0
+    disc_number: u32 = 0
+    cover_art: str = ""
+    suffix: str = ""
+    size: u64 = 0
+    duration: u64 = 0
+    bit_depth: u32 = 0
+    sampling_rate: u32 = 0
+    channel_count: u32 = 0
+}
+
+@derive(std.Json)
+priv struct Found { song: Vec<Song> = [] }
+
+@derive(std.Json)
+priv struct AlbumId { id: str }
+
+@derive(std.Json)
+priv struct AlbumList { album: Vec<AlbumId> = [] }
+
+@derive(std.Json)
+priv struct Refusal { code: u32 = 0, message: str = "" }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Body {
+    status: str = ""
+    open_subsonic: bool = false
+    error: Option<Refusal> = .None
+    search_result3: Found = Found {}
+    album_list2: AlbumList = AlbumList {}
+    album: Found = Found {}
+}
+
+@derive(std.Json)
+priv struct Envelope {
+    @std.Json(rename: "subsonic-response")
+    body: Body
+}
+
+/// The content of an answer, or why the server refuses.
+priv fn read(raw: [u8]) -> Body fails { Problem } {
+    let decoded = try std.json.decode_bytes<Envelope>(raw)
+    let .Ok(e) = move decoded else { fail Problem.Answer { detail: "not a Subsonic server" } }
+    if e.body.error is .Some(r) { fail refusal(r) }
+    if e.body.status != "ok" { fail Problem.Answer { detail: "status “${e.body.status}”" } }
+    e.body.clone()
+}
+
+/// 40 is a wrong user or password, and 41 to 44 are other credentials it doesn't accept.
+priv fn refusal(r: Refusal) -> Problem {
+    if r.code >= 40 && r.code <= 44 { return .Denied }
+    .Answer { detail: if r.message.is_empty() { "error ${r.code}" } else { r.message.clone() } }
+}
+
+/// Why a server sent text instead of a song or an image.
+pub fn problem_in(raw: [u8]) -> Problem {
+    match try read(raw) {
+        .Ok(_) => .Answer { detail: "no audio in the answer" }
+        .Err(p) => p.clone()
+    }
+}
+
+/// Checks the address and the credentials.
+pub fn ping(server: Server) needs { Web } fails { Problem } {
+    let _ = read(Web.get(server.link("ping", []))?)?
+}
+
+/// Songs requested at a time.
+priv const PAGE: u64 = 500
+
+/// Every song on the server. `progress` receives how many there are so far and returns `false` to
+/// give up.
+pub fn songs(server: Server, progress: |u64| -> bool) -> Vec<menura.library.Track> needs { Web } fails { Problem } {
+    let out: Vec<menura.library.Track> = []
+    let seen: Set<str> = Set.new()
+    // Only OpenSubsonic promises that searching for nothing finds everything. On the rest, album by album.
+    let modern = read(Web.get(server.link("ping", []))?)?.open_subsonic
+    let offset: u64 = 0
+    loop {
+        if !progress(out.len()) { fail Problem.Cancelled }
+        let before = seen.len()
+        let size = "$PAGE"
+        let from = "$offset"
+        if modern {
+            let page = read(Web.get(server.link("search3", [
+                ("query", ""), ("artistCount", "0"), ("albumCount", "0"), ("songCount", size), ("songOffset", from),
+            ]))?)?.search_result3.song
+            for s in page { if seen.insert(s.id.clone()) { keep_song(mut out, s) } }
+            offset += page.len()
+        } else {
+            let page = read(Web.get(server.link("getAlbumList2", [
+                ("type", "alphabeticalByName"), ("size", size), ("offset", from),
+            ]))?)?.album_list2.album
+            for a in page {
+                if !seen.insert(a.id.clone()) { continue }
+                for s in read(Web.get(server.link("getAlbum", [("id", a.id.clone())]))?)?.album.song { keep_song(mut out, s) }
+                if !progress(out.len()) { fail Problem.Cancelled }
+            }
+            offset += page.len()
+        }
+        // A short page doesn't mean it's the last: servers may limit its size. One with nothing new
+        // does, and it also stops with those that ignore the offset.
+        if seen.len() == before { break }
+        continue
+    }
+    out
+}
+
+priv fn keep_song(mut out: Vec<menura.library.Track>, s: Song) {
+    if s.is_dir || s.is_video { return }
+    out.push(track_of(s))
+}
+
+priv fn track_of(s: Song) -> menura.library.Track {
+    let native = codec_of(s.suffix)
+    menura.library.Track {
+        path: "${menura.library.REMOTE}${s.id}"
+        size: s.size
+        modified_ns: 0
+        title: if s.title.is_empty() { s.id.clone() } else { s.title.clone() }
+        artist: if s.display_artist.is_empty() { s.artist.clone() } else { s.display_artist.clone() }
+        album: s.album.clone()
+        album_artist: s.display_album_artist.clone()
+        genre: s.genre.clone()
+        date: if s.year == 0 { "" } else { "${s.year}" }
+        track: s.track
+        disc: s.disc_number
+        has_cover: !s.cover_art.is_empty()
+        codec: if native is .Some(c) { c.name() } else { std.text.ascii_upper_str(s.suffix.clone()) }
+        sample_rate: s.sampling_rate
+        channels: s.channel_count
+        bits: if native == .Some(.Vorbis) { 0 } else { s.bit_depth }
+        float: false
+        duration_ms: s.duration * 1000
+        cover: s.cover_art.clone()
+    }
+}
+
+/// The codec of a file with that extension, if Menura reads it.
+priv fn codec_of(suffix: str) -> Option<menura.codec.Codec> { menura.codec.Codec.of_path("x.$suffix") }

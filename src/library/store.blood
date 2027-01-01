@@ -1,6 +1,7 @@
-/// What is kept between sessions, in two JSON files:
+/// What is kept between sessions, in JSON files:
 ///
 /// - `settings.json`: folders and preferences, in `$XDG_CONFIG_HOME/menura` (`~/.config`).
+/// - `server.json`: the music server and its credentials, next to it and readable only by its owner.
 /// - `library.json`: songs and metadata, in `$XDG_DATA_HOME/menura` (`~/.local/share`).
 namespace menura.store
 
@@ -28,13 +29,21 @@ priv const VERSION: u32 = 1
 @derive(std.Json)
 priv struct Library { version: u32, tracks: Vec<menura.library.Track> }
 
-pub struct Paths { pub settings: str, pub library: str }
+pub struct Paths {
+    pub settings: str
+    pub library: str
+    pub server: str = ""
+    /// Folder for downloaded songs, in `$XDG_CACHE_HOME/menura` (`~/.cache`).
+    pub songs: str = ""
+}
 
 /// Paths according to XDG. Fails only if there is neither `$HOME` nor XDG variables.
 pub fn Paths.find() -> Paths needs { std.sys.Env } fails { NotFound } {
     Paths {
         settings: std.path.join(xdg("XDG_CONFIG_HOME", ".config")?, "menura/settings.json")
         library: std.path.join(xdg("XDG_DATA_HOME", ".local/share")?, "menura/library.json")
+        server: std.path.join(xdg("XDG_CONFIG_HOME", ".config")?, "menura/server.json")
+        songs: std.path.join(xdg("XDG_CACHE_HOME", ".cache")?, "menura/songs")
     }
 }
 
@@ -60,6 +69,34 @@ pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
 
 pub fn save_settings(path: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
     save(path, std.json.encode(s))?
+}
+
+/// The server, if there is one.
+pub fn load_server(path: str) -> Option<menura.subsonic.Server> needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(path)
+    let .Ok(raw) = read else { return .None }
+    let decoded = try std.json.decode_bytes<menura.subsonic.Server>(raw)
+    if decoded is .Ok(s) { .Some(s.clone()) } else { .None }
+}
+
+/// Permissions of the file with the credentials: its owner's only.
+priv const PRIVATE: u32 = 0o600
+
+pub fn save_server(path: str, s: menura.subsonic.Server) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    let f = std.sys.AtomicFile.create(path, PRIVATE)?
+    let written = try f.write_all(std.bytes.of_str(std.json.encode(s)))
+    if written is .Err(e) {
+        f.abort()
+        fail e.clone()
+    }
+    f.commit()?
+}
+
+/// Deletes the saved server. A file that is already gone counts as deleted.
+pub fn forget_server(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let removed = try std.sys.Fs.remove(path)
+    if removed is .Err(e) && !(e.kind is .NotFound) { fail e.clone() }
 }
 
 /// Reads the library. It's a cache of what is in the files: if it can't be read it starts

@@ -1,0 +1,199 @@
+/// Downloaded songs. The engine plays files from the disk, so a remote song is first brought here
+/// whole: decoding, seeking and the signal are then the same as for a local file.
+///
+/// Formats Menura doesn't read are requested converted to FLAC.
+namespace menura.subsonic
+
+/// A song to download.
+@derive(Eq)
+pub struct Fetch {
+    pub server: Server
+    /// `Track.path`, to know which song it is when it arrives.
+    pub track: str
+    pub id: str
+    pub size: u64
+    /// Whether Menura reads the original.
+    pub native: bool
+}
+
+pub fn Fetch.of(server: Server, t: menura.library.Track) -> Option<Fetch> {
+    if !t.remote() { return .None }
+    .Some(Fetch {
+        server: server.clone()
+        track: t.path.clone()
+        id: t.remote_id()
+        size: t.size
+        native: t.codec == "FLAC" || t.codec == "WAV" || t.codec == "Ogg Vorbis"
+    })
+}
+
+/// How much the downloaded songs may take up. The oldest are deleted first.
+pub const CACHE_LIMIT: u64 = 2_147_483_648
+/// Unfinished downloads older than this are leftovers from a run that ended badly.
+priv const STALE_NS: i64 = 86_400_000_000_000
+/// A stalled server fails after this long without a byte. The download as a whole has no limit.
+priv const TIMEOUT: http.ClientTimeout = http.ClientTimeout { connect_ms: 8_000, headers_ms: 20_000, total_ms: 0, idle_ms: 20_000 }
+/// Beyond this an answer to a method isn't reasonable.
+priv const MAX_ANSWER: u64 = 67_108_864
+
+priv const EXTENSIONS: [str; 3] = ["flac", "wav", "ogg"]
+
+/// File name, without extension: another server, song or version of it is another file.
+fn Fetch.key(f: Fetch) -> str {
+    std.enc.hex_str(std.crypto.md5(std.bytes.of_str("${f.server.url}\n${f.id}\n${f.size}")))
+}
+
+/// The file if it was already downloaded, marked as recently used.
+pub fn cached(dir: str, f: Fetch) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    for ext in EXTENSIONS {
+        let path = std.path.join(dir, "${f.key()}.$ext")
+        if std.sys.Fs.exists(path) ?? false {
+            let now = std.sys.FileTime.At(std.sys.Clock.wall())
+            std.sys.Fs.set_times(path, now, now) catch { _ => {} }
+            return .Some(path)
+        }
+    }
+    .None
+}
+
+/// Brings the song to `dir` and returns its file. `progress` receives the bytes so far and returns
+/// `false` to give up.
+pub fn fetch(dir: str, f: Fetch, progress: |u64| -> bool) -> str
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Problem }
+{
+    if cached(dir, f) is .Some(path) { return path }
+    std.sys.Fs.make_dir_all(dir) catch { e => fail Problem.Disk { why: "${e.kind}" } }
+    let part = std.path.join(dir, "${f.key()}.part")
+    defer { std.sys.Fs.remove(part) catch { _ => {} } }
+    let kind: Option<str> = .None
+    // An extension may lie: an `.ogg` can hold Opus. Then the original is no use either.
+    if f.native {
+        download(f.server.link("stream", [("id", f.id.clone()), ("format", "raw")]), part, progress)?
+        kind = kind_of(part)
+    }
+    if kind is .None {
+        download(f.server.link("stream", [("id", f.id.clone()), ("format", "flac")]), part, progress)?
+        kind = kind_of(part)
+    }
+    let .Some(ext) = kind else { fail Problem.Answer { detail: "the server can't convert it to FLAC" } }
+    let path = std.path.join(dir, "${f.key()}.$ext")
+    std.sys.Fs.rename(part, path) catch { e => fail Problem.Disk { why: "${e.kind}" } }
+    path
+}
+
+/// Saves the body of `link` as it arrives.
+priv fn download(link: str, part: str, progress: |u64| -> bool)
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Problem }
+{
+    let s = open(link)?
+    defer http.HttpStream.close(move s)
+    let kind = s.header("content-type") ?? ""
+    if kind.contains("json") || kind.contains("xml") {
+        fail problem_in(s.read_all_bytes() catch { e => fail reason(e) })
+    }
+    let fd = std.sys.Fs.open(part, .ReadWriteCreateTrunc) catch { e => fail Problem.Disk { why: "${e.kind}" } }
+    defer { std.sys.Fs.close(move fd) catch { _ => {} } }
+    let got: u64 = 0
+    loop {
+        if !progress(got) { fail Problem.Cancelled }
+        let next = s.next_chunk() catch { e => fail reason(e) }
+        let .Some(chunk) = next else { break }
+        std.sys.Fs.write_all(fd, chunk) catch { e => fail Problem.Disk { why: "${e.kind}" } }
+        got += chunk.len()
+        continue
+    }
+}
+
+/// Opens an address. The one the user has typed decides whether it's encrypted, and it may well be on
+/// the local network.
+priv fn open(link: str) -> http.HttpStream
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Problem }
+{
+    let req = http.ClientRequest.get(link).with_timeout(TIMEOUT)
+    let config = http.StreamConfig { allow_http: true, allow_private_ips: true, max_body_bytes: .None }
+    let s = http.HttpStream.open(req, config) catch { e => fail reason(e) }
+    let status = s.status()
+    if status != 200 {
+        http.HttpStream.close(move s)
+        fail if status == 401 || status == 403 { Problem.Denied }
+            else if status >= 300 && status < 400 { Problem.Moved }
+            else { Problem.Answer { detail: "HTTP $status" } }
+    }
+    s
+}
+
+/// The cause, without the address: it carries the credentials.
+priv fn reason(e: http.ClientError) -> Problem {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Tls { .. } => .Untrusted
+            .Cancelled => .Cancelled
+            _ => .Unreachable
+        }
+        .Response { status, .. } => .Answer { detail: "HTTP $status" }
+    }
+}
+
+/// `Web` over the network.
+pub layer Web.Live: Web needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn get(link: str) -> Vec<u8> fails { Problem } {
+        let s = open(link)?
+        defer http.HttpStream.close(move s)
+        let out: Vec<u8> = []
+        while (s.next_chunk() catch { e => fail reason(e) }) is .Some(chunk) {
+            if out.len() + chunk.len() > MAX_ANSWER { fail Problem.Answer { detail: "the answer is too long" } }
+            Vec.append_copy(mut out, chunk)
+        }
+        out
+    }
+}
+
+/// The extension that matches the content, if Menura reads it.
+priv fn kind_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let opened = try std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))
+    let .Ok(map) = move opened else { return .None }
+    let kind = sniff(map.view_of())
+    menura.codec.close_map(move map)
+    kind
+}
+
+fn sniff(data: [u8]) -> Option<str> {
+    if starts(data, menura.codec.flac_start(data), b"fLaC") { return .Some("flac") }
+    if starts(data, 0, b"RIFF") && starts(data, 8, b"WAVE") { return .Some("wav") }
+    // The first packet comes after a 27-byte page header with a one-entry table.
+    if starts(data, 0, b"OggS") && starts(data, 28, b"\x01vorbis") { return .Some("ogg") }
+    .None
+}
+
+priv fn starts(data: [u8], at: u64, mark: [u8]) -> bool {
+    at + mark.len() <= data.len() && std.bytes.eq(data[at..at + mark.len()], mark)
+}
+
+@derive(Copy)
+priv struct Used { ix: u64, len: u64, at: i64 }
+
+/// Deletes the least recently used files until they take up `limit` at most, sparing `keep`.
+pub fn trim(dir: str, keep: str, limit: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let files = std.sys.Fs.list(dir) ?? []
+    let now = std.sys.Clock.wall().ns
+    let used: Vec<Used> = []
+    let total: u64 = 0
+    for i in 0..files.len() {
+        let path = std.path.join(dir, files[i].name)
+        let stat = try std.sys.Fs.stat(path)
+        let .Ok(st) = stat else { continue }
+        if !(st.kind is .File) { continue }
+        if path.ends_with(".part") {
+            if now - st.modified.ns > STALE_NS { std.sys.Fs.remove(path) catch { _ => {} } }
+            continue
+        }
+        total += st.len
+        if path != keep { used.push(Used { ix: i, len: st.len, at: st.modified.ns }) }
+    }
+    used.sort_by { a, b => a.at.cmp(b.at) }
+    for u in used {
+        if total <= limit { break }
+        let gone = try std.sys.Fs.remove(std.path.join(dir, files[u.ix].name))
+        if gone is .Ok(_) { total -= u.len }
+    }
+}

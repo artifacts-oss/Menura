@@ -72,6 +72,15 @@ pub fn Queue.next(mut q: Queue, auto: bool) -> Option<u64> {
     q.current()
 }
 
+/// The song `next(true)` would give, without moving to it. `.None` also when the new order isn't known
+/// yet, at the end of a shuffled round.
+pub fn Queue.peek(q: Queue) -> Option<u64> {
+    let .Some(i) = q.at else { return .None }
+    if q.repeat is .One { return q.current() }
+    if i + 1 < q.order.len() { return .Some(q.order[i + 1]) }
+    if q.repeat is .All && !q.shuffle { .Some(q.order[0]) } else { .None }
+}
+
 pub fn Queue.previous(mut q: Queue) -> Option<u64> {
     let n = q.order.len()
     let .Some(i) = q.at else { return .None }
@@ -97,6 +106,25 @@ test "repeat all wraps around, and repeat one only affects the end of the song" 
     assert q.next(true) == .Some(1u64) && q.current() == .Some(1u64)
     q.select(0)
     assert q.next(false) == .Some(1u64)
+}
+
+test "peeking tells the next song without moving" {
+    let q = Queue.new(false, .Off, 1)
+    q.reset(2, .None)
+    assert q.peek() == .None
+    q.select(0)
+    assert q.peek() == .Some(1u64) && q.current() == .Some(0u64)
+    q.select(1)
+    assert q.peek() == .None
+    q.repeat = .All
+    assert q.peek() == .Some(0u64)
+    q.repeat = .One
+    assert q.peek() == .Some(1u64)
+    let s = Queue.new(true, .Off, 7)
+    s.reset(20, .None)
+    s.select(3)
+    let seen = s.peek()
+    assert seen is .Some(_) && s.next(true) == seen
 }
 
 test "shuffle: all play once, starting with the chosen one, and without repeating on wraparound" {

@@ -112,6 +112,24 @@ test "streaming FLAC gives the same as decoding it whole, and seeks to the exact
     assert r.read(file, mut out) == 0
 }
 
+test "a FLAC whose declared length is wrong plays to the end" {
+    let frames: u64 = 10_000
+    let file = flac.encode(flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 24 }, ramp24(frames))?
+    // The low byte of the total, 17 bytes into STREAMINFO: 10 000 becomes 10 210.
+    file[8 + 17] = 0xE2
+    let r = FlacReader.open(file)?
+    assert r.info.frames == 10_210
+    let out: Vec<i32> = []
+    let got: u64 = 0
+    loop {
+        let n = r.read(file, mut out)
+        if n == 0 { break }
+        got += n
+        continue
+    }
+    assert got == frames
+}
+
 test "damaged FLAC: the bad frame is skipped and it carries on" {
     let file = flac.encode(flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 24 }, ramp24(20_000))?
     let r = FlacReader.open(file)?

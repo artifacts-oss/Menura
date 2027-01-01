@@ -1,0 +1,86 @@
+/// A Subsonic or Navidrome account: where the server is and how to sign requests.
+///
+/// The password is never kept. The protocol accepts `md5(password + salt)` with a salt of the
+/// client's choosing, so that pair is what is saved. Without a user name, the secret is an API key,
+/// an OpenSubsonic extension that Navidrome supports.
+namespace menura.subsonic
+
+/// Protocol version announced: 1.13 is the first with tokens, and servers reject newer clients.
+priv const PROTOCOL: str = "1.13.0"
+priv const CLIENT: str = "menura"
+
+@derive(std.Json, Eq)
+pub struct Server {
+    /// Address without `/rest` or a trailing slash, such as `https://music.example.com`.
+    pub url: str
+    /// Empty when `secret` is an API key.
+    pub user: str
+    pub salt: str
+    /// The token, or the API key.
+    pub secret: str
+}
+
+pub fn Server.new(url: str, user: str, password: str, salt: str) -> Server {
+    let secret = if user.is_empty() { password.clone() }
+        else { std.enc.hex_str(std.crypto.md5(std.bytes.of_str("$password$salt"))) }
+    Server { url: url.clone(), user: user.clone(), salt: salt.clone(), secret }
+}
+
+/// Whether requests travel encrypted.
+pub fn Server.encrypted(s: Server) -> bool { s.url.starts_with("https://") }
+
+/// The address of an API method, signed. It carries the credentials: never show it or log it.
+pub fn Server.link(s: Server, method: str, params: [(str, str)]) -> str {
+    let out = "${s.url}/rest/$method?v=$PROTOCOL&c=$CLIENT&f=json"
+    if s.user.is_empty() { add(mut out, "apiKey", s.secret) }
+    else {
+        add(mut out, "u", s.user)
+        add(mut out, "t", s.secret)
+        add(mut out, "s", s.salt)
+    }
+    for p in params { add(mut out, p.0, p.1) }
+    out
+}
+
+priv fn add(mut link: str, key: str, value: str) {
+    link.push("&$key=")
+    std.enc.push_percent(mut link, value, .Component)
+}
+
+/// The server address the user typed, tidied up; `.None` if it can't be one. Without a scheme it is
+/// HTTPS: sending the credentials in the clear has to be asked for.
+pub fn address(typed: str) -> Option<str> {
+    let text = typed.trim().clone()
+    if text.is_empty() { return .None }
+    if !text.contains("://") { text = "https://$text" }
+    let parsed = try std.url.parse(text)
+    let .Ok(u) = parsed else { return .None }
+    if u.scheme != "http" && u.scheme != "https" { return .None }
+    if u.host.is_empty() || !u.userinfo.is_empty() || u.query is .Some(_) || u.fragment is .Some(_) { return .None }
+    let out = "${u.scheme}://${u.host}${if u.port is .Some(p) { ":$p" } else { "" }}${u.path}"
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    if out.ends_with("/rest") { out = out[0..out.len() - 5].clone() }
+    .Some(out)
+}
+
+test "a request is signed with the token and never carries the password" {
+    // The example in the protocol's documentation.
+    let s = Server.new("https://m.example/music", "joe", "sesame", "c19b2d")
+    assert s.secret == "26719a1196d2a940705a59634eb18eab"
+    let link = s.link("stream", [("id", "a b&c=ñ")])
+    assert link == "https://m.example/music/rest/stream?v=1.13.0&c=menura&f=json&u=joe&t=26719a1196d2a940705a59634eb18eab&s=c19b2d&id=a%20b%26c%3D%C3%B1"
+    assert !link.contains("sesame")
+}
+
+test "without a user the secret is an API key" {
+    let link = Server.new("http://m.example", "", "k+y", "c19b2d").link("ping", [])
+    assert link == "http://m.example/rest/ping?v=1.13.0&c=menura&f=json&apiKey=k%2By"
+}
+
+test "tidies up the typed address" {
+    assert address(" music.example.com ") == .Some("https://music.example.com")
+    assert address("http://192.168.1.10:4533/") == .Some("http://192.168.1.10:4533")
+    assert address("https://example.com/navidrome/rest/") == .Some("https://example.com/navidrome")
+    assert address("") == .None && address("ftp://example.com") == .None && address("https://") == .None
+    assert address("https://joe:sesame@example.com") == .None && address("https://example.com/?u=joe") == .None
+}

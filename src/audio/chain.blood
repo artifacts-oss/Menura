@@ -22,6 +22,8 @@ pub enum Reason {
     SoundServer
     Float
     Lossy
+    /// The server has converted the file.
+    Converted
     BitPerfect
 }
 
@@ -35,7 +37,7 @@ pub struct Verdict { pub quality: Quality, pub reason: Reason }
 pub fn Verdict.label(j: Verdict) -> Label {
     match j.reason {
         .BitPerfect => .BitPerfect
-        .Float | .Lossy => .Direct
+        .Float | .Lossy | .Converted => .Direct
         .PlugConverts | .SoundServer => .Shared
         _ => .Altered
     }
@@ -47,6 +49,7 @@ pub fn judge(
     dev: menura.alsa.DeviceInfo,
     hw: Option<menura.kernel.Hardware>,
     gain: f32,
+    converted: bool = false,
 ) -> Verdict {
     if gain < 1.0 { return altered(.DigitalVolume) }
     if !menura.engine.enough_bits(src, dev.sample) {
@@ -61,6 +64,7 @@ pub fn judge(
         }
         return Verdict { quality: .Unsure, reason: if dev.kind == "PLUG" { .PlugConverts } else { .SoundServer } }
     }
+    if converted { return Verdict { quality: .Unsure, reason: .Converted } }
     if src.float { return Verdict { quality: .Unsure, reason: .Float } }
     if src.bits == 0 { return Verdict { quality: .Exact, reason: .Lossy } }
     Verdict { quality: .Exact, reason: .BitPerfect }
@@ -80,6 +84,9 @@ test "it's only bit-perfect if direct, at the same sample rate, with bits to spa
     let hw = menura.kernel.Hardware { sample_rate: 48000 }
     assert judge(src, shared, .Some(hw), 1.0).reason == .Resampled { from: 96000, to: 48000 }
     assert judge(src, shared, .None, 1.0).label() is .Shared
+    // The output may be perfect, but what it receives isn't the original file.
+    let converted = judge(src, dev, .None, 1.0, true)
+    assert converted.label() is .Direct && converted.quality is .Unsure
     // When direct, whatever another card does doesn't count.
     assert judge(src, dev, .Some(menura.kernel.Hardware { sample_rate: 48000 }), 1.0).quality is .Exact
 }

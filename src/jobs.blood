@@ -1,13 +1,23 @@
-/// Work that must slow down neither the interface nor the sound. Two threads, each with its channel:
+/// Work that must slow down neither the interface nor the sound. Four threads:
 ///
-/// - `library`: scans folders and opens the system picker.
+/// - `library`: scans folders, lists the server's songs and opens the system picker.
 /// - `helper`: loads covers and watches what the sound card is doing.
+/// - `downloads`: brings the server's songs, one at a time.
+/// - `remote_covers`: brings their covers, which can't wait for a song to finish downloading.
+///
+/// The first two have a channel of jobs. The network ones look at `Wants`, where only the latest
+/// thing asked for counts: changing one's mind quickly doesn't pile up requests.
 ///
 /// Results are left in `Results`, and the interface collects them on its next pass.
 namespace menura.jobs
 
 pub enum LibraryJob {
-    Scan { folders: Vec<str>, known: Vec<menura.library.Track> }
+    Scan { folders: Vec<str>, server: Option<menura.subsonic.Server>, known: Vec<menura.library.Track> }
+    /// Checks a server and, if it accepts the credentials, saves it.
+    Connect { url: str, user: str, password: str }
+    /// Deletes the saved server and what was downloaded from it. If the credentials can't be
+    /// deleted, the server is given back so the interface keeps showing it.
+    Forget { server: menura.subsonic.Server }
     /// Asks for a folder with the desktop dialog, with that title.
     Browse { title: str }
     /// Opens an address with the system application.
@@ -15,6 +25,44 @@ pub enum LibraryJob {
 }
 
 pub enum HelperJob { Cover { path: str } }
+
+/// A cover on the server.
+@derive(Eq)
+pub struct RemoteCover { pub server: menura.subsonic.Server, pub track: str, pub id: str }
+
+/// What the interface wants from the network right now.
+pub struct Wants {
+    /// The song about to play. It goes before `next`.
+    pub play: Option<menura.subsonic.Fetch> = .None
+    /// The one that will follow, to have it ready.
+    pub next: Option<menura.subsonic.Fetch> = .None
+    pub cover: Option<RemoteCover> = .None
+    /// The program is closing: drop everything.
+    pub closing: bool = false
+}
+
+/// Whether the download of `f` is still the one to be doing. Same song from another server, or
+/// another version of it, is another download.
+pub fn Wants.still(w: Wants, f: menura.subsonic.Fetch) -> bool {
+    if w.closing { return false }
+    if w.play is .Some(p) { return p == f }
+    if w.next is .Some(n) { n == f } else { false }
+}
+
+/// The song to download now.
+pub fn Wants.turn(w: Wants) -> Option<menura.subsonic.Fetch> {
+    if w.closing { .None } else if w.play is .Some(f) { .Some(f.clone()) } else { w.next.clone() }
+}
+
+/// Crosses off a download, whether it arrived or failed.
+pub fn Wants.settle(mut w: Wants, f: menura.subsonic.Fetch) {
+    if w.play is .Some(p) { if p == f { w.play = .None } }
+    if w.next is .Some(n) { if n == f { w.next = .None } }
+}
+
+/// A server's song, now in a file. `fetch` says which server and version of the song it is.
+@derive(Eq)
+pub struct Ready { pub fetch: menura.subsonic.Fetch, pub file: str }
 
 pub struct Results {
     pub scanning: bool = false
@@ -27,6 +75,15 @@ pub struct Results {
     /// Song of `cover`; `.None` inside means it has none.
     pub cover_for: Option<str> = .None
     pub cover: Option<menura.art.Cover> = .None
+    /// The server that has just answered.
+    pub connected: Option<menura.subsonic.Server> = .None
+    /// The server hasn't answered or doesn't accept the credentials.
+    pub refused: Option<menura.subsonic.Problem> = .None
+    pub ready: Option<Ready> = .None
+    /// Download that failed, and why.
+    pub failed: Option<(menura.subsonic.Fetch, menura.subsonic.Problem)> = .None
+    /// Bytes of the current download.
+    pub received: u64 = 0
     /// Card outputs that are playing.
     pub hardware: Vec<menura.kernel.Hardware> = []
     pub devices: Vec<menura.kernel.Device> = []
@@ -35,12 +92,12 @@ pub struct Results {
     pub appearance: Option<menura.desktop.Appearance> = .None
 }
 
-pub fn library(jobs: std.sync.Channel<LibraryJob>, results: std.sync.Mutex<Results>, file: str)
-    needs { menura.codec.VorbisFile, std.Unsafe, std.sys.Fs, std.sys.Process }
+pub fn library(jobs: std.sync.Channel<LibraryJob>, wants: std.sync.Mutex<Wants>, results: std.sync.Mutex<Results>, paths: menura.store.Paths)
+    needs { menura.codec.VorbisFile, menura.subsonic.Web, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
 {
     while (try jobs.recv()).ok() is .Some(job) {
         match move job {
-            .Scan { folders, known } => {
+            .Scan { folders, server, known } => {
                 results.with { mut r => r.scanning = true }
                 let scan = menura.library.scan(folders, known) { done, total =>
                     // Each file would block the interface without the progress being visible.
@@ -51,12 +108,51 @@ pub fn library(jobs: std.sync.Channel<LibraryJob>, results: std.sync.Mutex<Resul
                         }
                     }
                 }
-                let saved = try menura.store.save_library(file, scan.tracks)
+                if server is .Some(s) {
+                    let found = try menura.subsonic.songs(s) { n =>
+                        results.with { mut r =>
+                            r.done = n
+                            // The total isn't known in advance.
+                            r.total = 0
+                        }
+                        !wants.with { mut w => w.closing }
+                    }
+                    scan.add_remote(found, known)
+                }
+                let saved = try menura.store.save_library(paths.library, scan.tracks)
                 results.with { mut r =>
                     r.scanning = false
                     r.scan = .Some(scan.clone())
                     if saved is .Err(e) { r.message = .Some(.CantSaveLibrary { why: "${e.kind}" }) }
                 }
+            }
+            .Connect { url, user, password } => {
+                let salt = std.enc.hex_str(std.sys.Random.bytes(8) catch { _ => {
+                    results.with { mut r => r.refused = .Some(.Answer { detail: "no random numbers available" }) }
+                    continue
+                } })
+                let server = menura.subsonic.Server.new(url, user, password, salt)
+                let answer = try menura.subsonic.ping(server)
+                if answer is .Err(p) {
+                    results.with { mut r => r.refused = .Some(p.clone()) }
+                    continue
+                }
+                let saved = try menura.store.save_server(paths.server, server)
+                results.with { mut r =>
+                    r.connected = .Some(server.clone())
+                    if saved is .Err(e) { r.message = .Some(.CantSaveSettings { why: "${e.kind}" }) }
+                }
+            }
+            .Forget { server } => {
+                let forgot = try menura.store.forget_server(paths.server)
+                if forgot is .Err(e) {
+                    results.with { mut r =>
+                        r.connected = .Some(server.clone())
+                        r.message = .Some(.CantForgetServer { why: "${e.kind}" })
+                    }
+                    continue
+                }
+                menura.subsonic.trim(paths.songs, "", 0)
             }
             .Open { url } => {
                 let cmd = std.sys.command("xdg-open")
@@ -121,4 +217,77 @@ pub fn helper(jobs: std.sync.Channel<HelperJob>, results: std.sync.Mutex<Results
         }
         continue
     }
+}
+
+/// Brings the songs asked for in `wants`. `wake` says there is something new to look at.
+pub fn downloads(wake: std.sync.Channel<bool>, wants: std.sync.Mutex<Wants>, results: std.sync.Mutex<Results>, dir: str)
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
+{
+    while (try wake.recv()).ok() is .Some(_) {
+        while (wants.with { mut w => w.turn() }) is .Some(f) {
+            results.with { mut r => r.received = 0 }
+            let got = try menura.subsonic.fetch(dir, f) { received =>
+                results.with { mut r => r.received = received }
+                wants.with { mut w => w.still(f) }
+            }
+            // Abandoned: something else is wanted now.
+            if got is .Err(.Cancelled) && !wants.with({ mut w => w.still(f) }) { continue }
+            wants.with { mut w => w.settle(f) }
+            results.with { mut r =>
+                match got {
+                    .Ok(file) => r.ready = .Some(Ready { fetch: f.clone(), file: file.clone() })
+                    .Err(p) => r.failed = .Some((f.clone(), p.clone()))
+                }
+            }
+            if got is .Ok(file) { menura.subsonic.trim(dir, file, menura.subsonic.CACHE_LIMIT) }
+            continue
+        }
+    }
+}
+
+/// Brings the cover asked for in `wants`.
+pub fn remote_covers(wake: std.sync.Channel<bool>, wants: std.sync.Mutex<Wants>, results: std.sync.Mutex<Results>)
+    needs { menura.subsonic.Web }
+{
+    while (try wake.recv()).ok() is .Some(_) {
+        while (wants.with { mut w => std.mem.take(mut w.cover) }) is .Some(c) {
+            let link = c.server.link("getCoverArt", [("id", c.id.clone()), ("size", "${menura.art.MAX_SIDE}")])
+            let raw = menura.subsonic.Web.get(link) ?? []
+            let cover = menura.art.decode(raw, .Server)
+            results.with { mut r =>
+                r.cover_for = .Some(c.track.clone())
+                r.cover = cover.clone()
+            }
+            continue
+        }
+    }
+}
+
+priv fn wanted(id: str) -> menura.subsonic.Fetch {
+    let server = menura.subsonic.Server.new("http://m", "u", "p", "s")
+    menura.subsonic.Fetch { server, track: id.clone(), id: id.clone(), size: 1, native: true }
+}
+
+test "only the latest song asked for is downloaded, and the one to play goes first" {
+    let w = Wants { next: .Some(wanted("a")) }
+    assert w.still(wanted("a")) && w.turn() == .Some(wanted("a"))
+    // Asking for the very song that was being prepared doesn't interrupt it.
+    w.play = .Some(wanted("a"))
+    assert w.still(wanted("a"))
+    w.play = .Some(wanted("b"))
+    assert !w.still(wanted("a")) && w.turn() == .Some(wanted("b"))
+    w.settle(wanted("b"))
+    assert w.turn() == .Some(wanted("a"))
+    w.closing = true
+    assert !w.still(wanted("a")) && w.turn() is .None
+}
+
+test "the same song from another server is another download" {
+    let other = wanted("a")
+    other.server = menura.subsonic.Server.new("http://other", "u", "p", "s")
+    let w = Wants { play: .Some(other.clone()) }
+    assert !w.still(wanted("a"))
+    // An outdated download that ends doesn't cross off the one wanted now.
+    w.settle(wanted("a"))
+    assert w.turn() == .Some(other)
 }

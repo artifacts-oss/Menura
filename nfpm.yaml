@@ -58,6 +58,7 @@ overrides:
     recommends:
       - zenity
       - xdg-utils
+      - ca-certificates
       - mesa-vulkan-drivers | vulkan-icd
       - libglib2.0-bin
       - rtkit
@@ -79,6 +80,7 @@ overrides:
     recommends:
       - zenity
       - xdg-utils
+      - ca-certificates
       - mesa-vulkan-drivers
       - /usr/bin/gdbus
       - rtkit

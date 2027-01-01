@@ -70,12 +70,17 @@ fn status_page(
     }
 }
 
+/// How the scan is going. A server doesn't say beforehand how many songs it has.
+fn scan_progress(a: menura.app.App) -> str {
+    if a.total == 0 && a.done > 0 { a.t(.Songs { n: a.done }) } else { a.t(.Reading { done: a.done, total: a.total }) }
+}
+
 fn empty(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
     if a.scanning {
-        status_page(p, "empty", .Lyre, a.t(.ReadingLibrary), a.t(.Reading { done: a.done, total: a.total }), mut v) { mut _v => {} }
+        status_page(p, "empty", .Lyre, a.t(.ReadingLibrary), scan_progress(a), mut v) { mut _v => {} }
         return
     }
-    if a.settings.folders.is_empty() {
+    if !a.has_sources() {
         status_page(p, "empty", .Lyre, a.t(.AddMusicTitle), a.t(.AddMusicHint), mut v) { mut v =>
             pill(mut v, p, "add", a.t(.AddFolder), .Browse, .Suggested)
             button(mut v, p, "prefs", a.t(.Preferences), .Open(.Preferences), .Flat)
@@ -226,6 +231,52 @@ fn preferences(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
             button(mut v, p, "browse", a.t(.Browse), .Browse, .Suggested)
         }
     }
+    server(a, p, mut v)
+}
+
+/// The server in use or, if there is none, the form to connect to one.
+fn server(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
+    let label = body(mut v, p)
+    let mono = type(mut v, 13.0, p.fg, ui.FACE_REGULAR)
+    let plain = if a.server is .Some(s) { !s.encrypted() } else { a.server_address.trim().starts_with("http://") }
+    group(mut v, p, "server", a.t(.MusicServer), if plain { a.t(.ServerPlain) } else { a.t(.ServerHint) }) { mut v =>
+        if a.server is .Some(s) {
+            list_row(mut v, p, 0) { mut v =>
+                cell(mut v, "url", if s.user.is_empty() { s.url.clone() } else { "${s.user} · ${s.url}" }, 400.0, 50.0, mono)
+                v.space()
+                button(mut v, p, "disconnect", a.t(.Disconnect), .Disconnect, .Destructive)
+            }
+        } else {
+            let field = v.style(ui.Style { bg: .Some(p.tint(0.1)), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), color: .Some(p.fg) })
+            let spec = ui.FieldSpec { style: field }
+            list_row(mut v, p, 0) { mut v =>
+                cell(mut v, "label", a.t(.ServerAddress), SERVER_LABEL_W, 50.0, label)
+                v.field("address", a.t(.ServerAddress), a.server_address, spec) { move s => .ServerAddress(s) }
+                v.on_key(.Enter, ui.Mods {}, .Connect)
+            }
+            list_row(mut v, p, 1) { mut v =>
+                cell(mut v, "label", a.t(.ServerUser), SERVER_LABEL_W, 50.0, label)
+                v.field("user", a.t(.ServerUser), a.server_user, spec) { move s => .ServerUser(s) }
+                v.on_key(.Enter, ui.Mods {}, .Connect)
+            }
+            list_row(mut v, p, 2) { mut v =>
+                cell(mut v, "label", a.t(.ServerPassword), SERVER_LABEL_W, 50.0, label)
+                v.text_field("password", a.t(.ServerPassword), masked(a.server_password), spec) { move c => .ServerPassword(c) }
+                v.on_key(.Enter, ui.Mods {}, .Connect)
+                button(mut v, p, "connect", a.t(if a.connecting { .Connecting } else { .Connect }), .Connect, .Suggested)
+            }
+        }
+    }
+}
+
+const SERVER_LABEL_W: f32 = 180.0
+
+/// The field with an asterisk for each byte. Being the same length, the caret and the edits made on
+/// what is seen are valid for the real text, which never reaches the screen or screen readers.
+fn masked(f: ui.TextField) -> ui.TextField {
+    let stars = ""
+    for _ in 0..f.value.len() { stars.push("*") }
+    ui.TextField { value: stars, rev: f.rev, selection: f.selection }
 }
 
 /// Automatic (the system one) and then each language with its own name, so everyone

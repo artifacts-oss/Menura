@@ -222,7 +222,11 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
         // When playing, it only checks whether there is a command. When paused it waits for one, and
         // a moment after the pause it releases the card, so other programs can use it; `Play` reopens it.
         let got: Option<Command> = .None
-        if playing { got = commands.try_recv().ok() } else {
+        if playing {
+            let next = commands.try_recv()
+            if next is .Err(.Closed) { return .Quit }
+            got = (move next).ok()
+        } else {
             let now = std.sys.Clock.now()
             let holding = rig.out is .Some(_)
             if holding && now >= release_at {
@@ -258,7 +262,11 @@ priv fn play(mut rig: Rig, path: str, commands: std.sync.Channel<Command>, statu
                     release_at = std.sys.Clock.now() + RELEASE_AFTER_NS
                 }
                 .Play => if !playing { playing = reopen(mut rig, info, status) }
-                .Seek(ms) => target = .Some(std.num.min(ms * info.sample_rate.to_u64() / 1000, info.frames))
+                .Seek(ms) => {
+                    let frame = ms * info.sample_rate.to_u64() / 1000
+                    // A FLAC written on the fly may not know its length.
+                    target = .Some(if info.frames == 0 { frame } else { std.num.min(frame, info.frames) })
+                }
                 .Gain(g) => set_gain(mut rig, g, status)
                 .Device(name) => {
                     target = .Some(heard(rig, at))

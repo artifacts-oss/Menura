@@ -40,6 +40,7 @@ fn track(a: menura.app.App, p: Palette, t: menura.library.Track, mut v: ui.View<
                 let origin = a.t(match o {
                     .Embedded => .CoverEmbedded
                     .File { name } => .CoverFile { name: name.clone() }
+                    .Server => .CoverServer
                 })
                 v.text_box("origin", origin, .Fixed { pt: w }, .Hug, dim)
             }
@@ -78,13 +79,13 @@ fn signal(a: menura.app.App, p: Palette, mut v: ui.View<menura.app.Msg>) {
     if a.shown() is .Some(i) {
         let t = a.tracks[i]
         let resolution = a.t(if t.bits == 0 { .Lossy } else if t.float { .FloatBits { n: t.bits } } else { .Bits { n: t.bits } })
-        section(p, "file", a.t(.File), [
-            (a.t(.Format), t.codec.clone()),
-            (a.t(.SampleRate), "${a.khz(t.sample_rate)} kHz"),
-            (a.t(.Resolution), resolution),
-            (a.t(.Channels), a.t(.ChannelCount { n: t.channels })),
-            (a.t(.AvgBitrate), "${t.bitrate_kbps()} kb/s"),
-        ], mut v)
+        let rows: Vec<(str, str)> = [(a.t(.Format), t.codec.clone())]
+        // Older servers don't tell the format in detail.
+        if t.sample_rate > 0 { rows.push((a.t(.SampleRate), "${a.khz(t.sample_rate)} kHz")) }
+        if t.bits > 0 || !(t.codec == "FLAC" || t.codec == "WAV") { rows.push((a.t(.Resolution), resolution)) }
+        if t.channels > 0 { rows.push((a.t(.Channels), a.t(.ChannelCount { n: t.channels }))) }
+        rows.push((a.t(.AvgBitrate), "${t.bitrate_kbps()} kb/s"))
+        section(p, "file", a.t(.File), rows, mut v)
     }
     if active { section(p, "driver", a.t(.AudioDriver), driver(a), mut v) }
     if a.hardware is .Some(h) {
